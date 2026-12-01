@@ -858,6 +858,12 @@ sha256 与体积取自 PyPI JSON API（`https://pypi.org/pypi/openthree/<ver>/js
 | 0.11.2 | `openthree-0.11.2.tar.gz` | 872,038 | `b50d5b1665b34f1b2ce55ef99e8a1e2b0a2f375d5ce070862499e5dd7fb8dc43` |
 | 0.12.0 | `openthree-0.12.0-py3-none-any.whl` | 400,151 | `27ced927e1b5633c392516ba5c950ee574b76a2efc912f3daccd7e2e0746f0f3` |
 | 0.12.0 | `openthree-0.12.0.tar.gz` | 902,718 | `d4694d41c16979ab58174a8f9e3dc1acbba2312bef0c17239668a2b24b8282b8` |
+| 0.13.0 | `openthree-0.13.0-py3-none-any.whl` | 407,784 | `2b1f7cbee065f6af193cf1f1347b31b4cf1302df7fe0ff2d6deb421be0aa847e` |
+| 0.13.0 | `openthree-0.13.0.tar.gz` | 919,196 | `9688bfc7d3794f7080da3ecd521eb406b0467b5fe198a2a1b474dc1547d9a551` |
+| 0.13.1 | `openthree-0.13.1-py3-none-any.whl` | 410,550 | `3dfbb30137c35be29bda6acd79ba1b7fb95b623b881d6b786e39de47c264c40e` |
+| 0.13.1 | `openthree-0.13.1.tar.gz` | 926,771 | `241bb9c24bef4c36f72255db9e12cb5258cb940d78b1fbb39ac5b768f4937c52` |
+| 0.13.2 | `openthree-0.13.2-py3-none-any.whl` | 410,885 | `6dd21ac05500854be7e8967d09b98a20c5dae67e430625ecf0f5cd0f15ead7eb` |
+| 0.13.2 | `openthree-0.13.2.tar.gz` | 929,250 | `03f5f288de79ba5a599bf87c4b06d480d10f93993bec36b78d76d753852650fa` |
 
 ### 0.11.0 实跑记录（2026-11-19）
 
@@ -1144,6 +1150,53 @@ sha256 与体积取自 PyPI JSON API（`https://pypi.org/pypi/openthree/<ver>/js
 
 **升级提示**：无 CLI / API 变更。若你曾用 `Path`、`Enum`、`Literal` 或 `X | None` 作工具
 参数注解，升级后这些工具给模型的 schema 才第一次正确。
+
+### 0.13.2 实跑记录（2026-12-01）
+
+`openthree/channels/dingtalk.py` 的状态显形：一条真 bug + 一条脆弱点。修复按 patch 发。
+
+- **带图消息的 👀 会晚到最多 45 秒**：收图线程 `_inbox_loop` 先 `_absorb_images()`、后
+  `emit()`，而 `accepted` 是 `emit → bridge.submit` 里发的 ⇒ 要等换 downloadCode、下载、
+  落盘全部做完才亮灯；一张慢图能把 `IMAGE_DEADLINE`（45 秒）用满，而这段时间里那条消息
+  上一个像素都不变，与「进程死了」在屏幕上完全一样。改成 `_enqueue()` 里先
+  `notify(inbound, "accepted")` 再入队：桥随后报的 `accepted` 与它同事件、被
+  `STATUS_MIN_INTERVAL` 吃掉（实测只发 1 次 `reply`），桥报的「排队中·前面还有 N 条」
+  是不同事件、立刻顶掉 👀。
+- **亮灯线程一死，全部状态静默消失**：`_Status.put()` 原本只在 `self._thread is None`
+  时建线程，而这条线程是所有消息共用的唯一亮灯通道 —— 一旦它因不可预期异常退出，此后
+  所有消息的状态一条都不显形，且日志里一个字也没有。改成
+  `if self._thread is None or not self._thread.is_alive()`，自己死掉就重开一条。
+
+已知未修（要真机日志才能定，也需人拍板）：`send_emotion` 把任何 HTTP 2xx 当成功、不看
+响应体里的 `code`；`FACE_LIMIT = 24` 是否超过钉钉文字表情文本的上限未验证；同一条消息
+收到第二个终态会在它上面再挂一枚（当前桥不会发重复终态，故未加机制）；`_Status._seen`
+没有条数上限（`_finished` 有 500 条墓碑上限）。
+
+验收（仓库根实跑）：
+
+- 两处版本号均为 `0.13.2` ✓
+- 全量 pytest → **958 passed / 0 failed**（141.81s）。首跑红过一条
+  `test_llm.py::test_post_chat_error_body_reaches_the_caller`（WinError 10053 —— 该用例
+  自建的 HTTP 服务在整场负载下连接被中止），单跑与整场复跑均通过：它测的是 `llm.py`，
+  与本版改动无关。
+- `python -m build` → wheel **410,885 B** / sdist **929,250 B**（先清空 `dist/` 与
+  `openthree.egg-info`）✓
+- `python -m twine check` → **两个 PASSED** ✓
+- sdist **123 项**：越界路径 0（无 `.openthree/`、`config.yaml`、`identity.json`、
+  `limits.json`）、密钥形迹 0、与 `git ls-files` 比对**未跟踪 0** ✓
+- `twine upload --non-interactive --disable-progress-bar` 一次成功 →
+  <https://pypi.org/project/openthree/0.13.2/> ✓
+- **双向核验**：`/pypi/openthree/0.13.2/json` 两个文件的 `size` 与 `digests.sha256`
+  与本地 `dist/` **全串一致**，`yanked` 均为 `False` ✓
+- **安装版验收**：干净 venv（`%TEMP%\venv0132`）从 `https://pypi.org/simple/` 装
+  `0.13.2`，在仓库之外的中性 cwd 验证：`__version__` 为 `0.13.2`、`__file__` 在
+  site-packages、包内 `channels/dingtalk.py` 含两处修复
+  （`notify(inbound, "accepted")` / `not self._thread.is_alive()`）、
+  `python -m openthree --version` 与 `--inspect` 均 exit=0（38 个内置工具）✓
+
+**升级提示**：无 CLI / 配置变更。带图消息会立刻回 👀（此前要等图下载完）；亮灯线程异常退出
+后能自愈，不再「一条都不显形且无人知晓」。
+
 
 
 
