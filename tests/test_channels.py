@@ -1244,6 +1244,55 @@ def test_dingtalk_status_can_be_turned_off(monkeypatch):
     assert calls["emotion"] == [] and calls["text"] == []
 
 
+def test_dingtalk_status_does_not_wait_for_the_image_download(monkeypatch):
+    """带图的消息：👀 必须在**收图之前**挂上，而不是等收图线程把图收完。
+
+    收图要换地址、下载、落盘，一张慢图能把 `IMAGE_DEADLINE` 用满；状态跟着它一起
+    等，用户在那几十秒里看到的是一条**什么都没有**的消息 —— 与「进程死了」在屏幕
+    上完全一样，而那正是状态显形要治的病。交付仍必须等图收完（模型要用它们）。
+    """
+    ch, st = _stateful_dingtalk(monkeypatch)
+    marks = {}
+
+    def slow_absorb(inbound, data):
+        marks["absorb_at"] = time.time()
+        time.sleep(0.6)
+
+    ch._absorb_images = slow_absorb
+    ch._on_message = lambda inbound: marks.setdefault("emit_at", time.time())
+    data = {"msgtype": "picture", "content": {"downloadCode": "c1"},
+            "conversationId": "cid", "msgId": "m-9", "senderStaffId": "s1",
+            "conversationType": "1"}
+    try:
+        ch._enqueue(_dt_msg("m-9"), data)
+        # 收图还得再跑 0.6 秒，表情此刻就该在消息上了
+        assert _wait_for(lambda: st["served"].get("m-9") == ["👀已接收"], timeout=0.5)
+        assert _wait_for(lambda: "emit_at" in marks, timeout=5.0)
+    finally:
+        ch.status_reactions = False
+        ch.stop()
+
+    assert marks["emit_at"] > marks["absorb_at"]
+
+
+def test_dingtalk_status_thread_restarts_when_it_dies(monkeypatch):
+    """亮灯线程是**所有消息共用**的唯一通道：它一旦退出，`put()` 必须能重开一条。
+
+    否则「线程死了」这件事没有任何人手看：状态从此一条都不显形，日志里一个字都
+    没有 —— 比挂不上表情更难查，因为连「挂不上」的警告都不会出现。
+    """
+    ch, calls = _fake_dingtalk(monkeypatch)
+    dead = threading.Thread(target=lambda: None)
+    dead.start()
+    dead.join()
+    ch._status._thread = dead            # 线程已退出，字段还指着它
+    try:
+        ch.notify(_dt_msg(), "accepted")
+        assert _wait_for(lambda: calls["emotion"])
+    finally:
+        ch.stop()
+
+
 def test_dingtalk_face_text_reads_like_a_status():
     assert dt._face("queued", "", 0) == "⏳排队中"
     assert dt._face("running", "调用 run_shell", 80) == "🤔调用 run_shell 1m20s"

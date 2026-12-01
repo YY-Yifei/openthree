@@ -451,6 +451,11 @@ class DingTalkChannel(Channel):
         队列是 FIFO、只有一个消费者，所以连发的两条消息不会因为图大图小而乱序
         进桥 —— 桥只有一条工作线程，入队顺序就是对话顺序。
         """
+        # **状态先挂上，再收图**：收图动辄几十秒（`IMAGE_DEADLINE`），而 👀 的全部
+        # 意义就是「我收到了」—— 把它排在收图后面，带图的消息会在那几十秒里一个
+        # 像素都不变，正是「没反应」的样子。桥随后会用自己那句「排队中·前面还有
+        # N 条」顶掉它（不是同一件事，不会被节流挡住）。
+        self.notify(inbound, "accepted")
         self._start_inbox()          # 幂等：线程活着就什么都不做
         self._inbox.put((inbound, data))
 
@@ -815,8 +820,9 @@ class _Status:
     def put(self, msg: InboundMessage, state: str, detail: str = "") -> None:
         """记下最新状态并唤醒工作线程；同一个 msgId 只保留最新那条。
 
-        已经收尾的消息，只接受**终态**（重复的 `done` 无副作用），过程态一律丢：
-        晚到的心跳不该把一条已完成的消息重新点亮。
+        已经收尾的消息，只接受**终态**（终态再来一次最多补挂一次同一枚表情，绝不
+        把消息点亮回「处理中」），过程态一律丢：晚到的心跳不该把一条已完成的
+        消息重新点亮。
         """
         key = _msg_key(msg)
         terminal = state in _TERMINAL_STATES
@@ -827,7 +833,9 @@ class _Status:
             if not terminal and queued is not None and queued[1] in _TERMINAL_STATES:
                 return          # 队里已经躺着一个终态：别用过程态把它顶掉
             self._pending[key] = (msg, state, detail)
-            if self._thread is None:
+            # 线程自己死掉（不可预期的异常）时**重开一条**：这条线程是全部消息共用
+            # 的唯一亮灯通道，静默死掉就等于此后所有状态都不显形，而且没人会知道。
+            if self._thread is None or not self._thread.is_alive():
                 self._thread = threading.Thread(
                     target=self._loop, name=f"channel-{self.channel.name}-status",
                     daemon=True)
