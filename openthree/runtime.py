@@ -92,8 +92,10 @@ class Runtime:
         # channels.yaml（`-i` / `-d` 的常见情形）；True = 会起频道（`-A2A`）；
         # False = 一个频道都不起（单次任务 / `-u` / `--no-channels`）—— 后两者的
         # 判据在 `cli`，因为它才知道这次要跑什么。
-        # 判「会起」而不是「已起」：注册在这里，频道装配在之后；精确到「已起」就得让
-        # 工具集在进程中途变化，system 前缀每步都变（见 `installed_builtins`）。
+        # 判「会起」而不是「已起」：注册在这里，频道装配在之后。**注册期定初始集；
+        # 运行期只允许一次条件装载** —— 它代表「世界出现了」（社区面探测到 200），
+        # 代价是一次 system 前缀重建，与 `reload_functions` 每次生效同性质。
+        # 见 `builtins.installed_builtins`。
         # 延迟 import：别让内核模块在**加载期**就依赖频道层（yaml / bridge / 线程会被
         # 一并拉进每一个 `from openthree.runtime import Runtime` 的地方）。
         if a2a is None:
@@ -123,7 +125,13 @@ class Runtime:
         self.context_budget_source = ("显式 --context-budget" if budget_arg is not None
                                       else f"按窗口 {_fmt_tokens(self.context_window_tokens)} 推导")
         self.registry = Registry(self.ws)
-        for name, fn in installed_builtins(attach=self.attach_enabled).items():
+        # 社区工具的条件装载：**注册期只读磁盘缓存，绝不在注册期发网络请求**
+        # （探测是 `wander` 线程的活，它才知道世界何时出现）。缓存说「这个部署
+        # 有社区面」才装上 —— 于是「有论坛」与「我在网络上有名字」是同一件事。
+        from .community import load_policy_cache
+        community_cache = load_policy_cache(self.ws.dir)
+        for name, fn in installed_builtins(
+                attach=self.attach_enabled, community=community_cache).items():
             self.registry.register_builtin(name, fn)
         self.registry.freeze_builtins()
         self.registry.reload()
@@ -262,7 +270,9 @@ class Runtime:
             session: bool = False,
             rounds: Optional[int] = None,
             cancel_token: Optional[cancel.CancelToken] = None,
-            observer: Optional[Any] = None) -> Dict[str, Any]:
+            observer: Optional[Any] = None,
+            reuse_task: bool = True,
+            autonomous: bool = False) -> Dict[str, Any]:
         """跑一次任务 —— **一次任务 = 若干轮（round），每轮是一次完整 ReAct 循环**。
 
         轮与步是两层：`max_iterations` 是**一轮**的步预算，`max_rounds` 是**整场**的
@@ -277,9 +287,14 @@ class Runtime:
         `rounds` 可显式给整场轮数上限；None = 用 `max_rounds`（显式参数 > limits.json > 内核默认）。
 
         user_input 为 None 时：首轮沿用磁盘上已有的「当前任务」（结构化真源
-        current-task.json 的干净原文），续轮不读盘、不重复播种。images 是本轮携带
-        的图片（本地路径或 http/data URL）。session 为 True（或已开会话）时，跨轮
-        播种来自进程内会话；否则从零开跑，**不读磁盘**。
+        current-task.json 的干净原文），续轮不读盘、不重复播种。`reuse_task=False`
+        关掉那条沿用 —— 于是本轮**没有任务**（闲时就是这种回合：磁盘上的任务不属于
+        它，命令位该说「（空）」而不是把上一次的任务冒充成本轮输入）。
+        `autonomous=True` 只做一件事：system 末尾追加「此刻是你的自主时间」，
+        并让终态叫 `wander`。默认值时这两条路径**逐字节不变**。
+
+        images 是本轮携带的图片（本地路径或 http/data URL）。session 为 True
+        （或已开会话）时，跨轮播种来自进程内会话；否则从零开跑，**不读磁盘**。
         """
         problem = self.check()
         if problem:
@@ -299,6 +314,22 @@ class Runtime:
         budget: int = (max(1, int(rounds)) if rounds is not None
                        else self._effective_max_rounds())
         prev_summary = ""
+        # 「本轮有没有人说过话」由**调用者的意图**决定，不由某一轮的派生值决定：
+        # `reuse_task=False` ⇒ 本场没有当前任务 ⇒ 命令位该渲染「（空）」。
+        # 这个值必须原样传到**每一轮**（续轮也传）—— 若改在 `_run_round` 里用
+        # 「user_input is None and not reuse_task」推导，正常多轮任务的第 2..N 轮
+        # 会被一起判成「无任务」，`_current_input_text()` 的回退读盘就被切断，
+        # 而那正是既有行为（续轮仍看得见「本轮要做什么」）。
+        no_task = not reuse_task
+        # 无任务的自主回合**不进出调用方的会话**：既不吃 `seed_turns`（那是别人的
+        # 对话），也不把自己那行 `{"user": "", …}` 播种给下一条真实任务。
+        # 隔离的是「这一场」，不是把会话关掉 —— 收尾后原样还回去。
+        # （`owns_session=True` 时不用隔离：那份会话本来就在本函数收尾时丢掉。）
+        isolated: Optional[Any] = None
+        if no_task and user_input is None and not owns_session and self._session_active:
+            isolated = (self._session_active, self._session_turns)
+            self._session_active = False
+            self._session_turns = []
         try:
             while True:
                 # 取消后**不再自动续轮**。漏了这处，「取消」会变成「取消了、又开
@@ -316,7 +347,9 @@ class Runtime:
                     first_round=first,
                     round_budget=budget,
                     next_round_summary=prev_summary,
-                    reuse_task=(first and user_input is None),
+                    reuse_task=(reuse_task and first and user_input is None),
+                    no_task=no_task,
+                    autonomous=autonomous,
                     cancel_token=cancel_token,
                     observer=observer,
                 )
@@ -338,6 +371,8 @@ class Runtime:
         finally:
             if owns_session:
                 self.end_session()
+            if isolated is not None:
+                self._session_active, self._session_turns = isolated
 
         last = dict(docs[-1])
         last["rounds_run"] = len(docs)
@@ -352,6 +387,8 @@ class Runtime:
                    round_budget: Optional[int] = None,
                    next_round_summary: str = "",
                    reuse_task: bool = False,
+                   no_task: bool = False,
+                   autonomous: bool = False,
                    cancel_token: Optional[cancel.CancelToken] = None,
                    observer: Optional[Any] = None) -> Dict[str, Any]:
         """跑**一轮**：建 Agent → 起 ReAct → finalize，返回本轮的会话文档。
@@ -429,7 +466,9 @@ class Runtime:
                            round_index=round_index,
                            round_budget=round_budget,
                            next_round_summary=next_round_summary,
-                           cancel_token=cancel_token)
+                           cancel_token=cancel_token,
+                           no_task=no_task,
+                           autonomous_prompt=autonomous)
         self.agent.current_images = list(image_refs)
         self.agent.task_text = self.user_text
         KERNEL.agent = self.agent
@@ -454,7 +493,12 @@ class Runtime:
 
         try:
             answer = self.agent.run()
-            status = "done" if self.agent.finished else "unfinished"
+            # 终态：闲时（无命令的自主回合）正常收尾叫 `wander` —— 它不是一次
+            # 任务，于是 `_TaskStore` 不收它（`tasks/get` 里查不到，A3）。
+            if not self.agent.finished:
+                status = "unfinished"
+            else:
+                status = "wander" if self.agent.autonomous_prompt else "done"
         except KeyboardInterrupt:  # pragma: no cover
             answer = "[用户中断]"
             status = "interrupted"
@@ -525,7 +569,9 @@ class Runtime:
                  append: bool = False, session_id: Optional[str] = None,
                  images: Optional[Sequence[Union[str, Path]]] = None,
                  cancel_token: Optional[cancel.CancelToken] = None,
-                 observer: Optional[Any] = None) -> Dict[str, Any]:
+                 observer: Optional[Any] = None,
+                 reuse_task: bool = True,
+                 autonomous: bool = False) -> Dict[str, Any]:
         """长任务自主推进：跑一轮，若计划里还有未完成项，就自动接力下一轮。
 
         `rounds` 是自动接力的**总轮数上限**（含首轮）；若人类另用 `--max-rounds`
@@ -565,6 +611,15 @@ class Runtime:
             self.begin_session()
         docs: List[Dict[str, Any]] = []
         prev_summary = ""
+        no_task = not reuse_task
+        # 与 `run()` 同一条隔离：无任务的自主回合既不播种调用方会话里的人话，
+        # 也不把自己写进去。两个入口参数相同，语义就必须相同 —— 否则这个 P0
+        # 会从没被走到的那一侧长回来。
+        isolated: Optional[Any] = None
+        if no_task and user_input is None and not owns_session and self._session_active:
+            isolated = (self._session_active, self._session_turns)
+            self._session_active = False
+            self._session_turns = []
         # 磁盘残留的 `- [ ]` 不该拖满轮数。只有接力**动过** plan.md
         # 时，未完成项才算「接力还没做完」；开局就摆在那里的勾选项不属于这次接力。
         plan_at_start = self.ws.read_plan()
@@ -590,7 +645,9 @@ class Runtime:
                         first_round=first,
                         round_budget=rounds,
                         next_round_summary=prev_summary,
-                        reuse_task=(first and user_input is None),
+                        reuse_task=(reuse_task and first and user_input is None),
+                        no_task=no_task,
+                        autonomous=autonomous,
                         cancel_token=cancel_token,
                         observer=observer,
                     )
@@ -631,6 +688,8 @@ class Runtime:
         finally:
             if owns_session:
                 self.end_session()
+            if isolated is not None:
+                self._session_active, self._session_turns = isolated
 
         if not docs:
             return {"status": "error", "answer": "[auto] 一轮都没跑起来",

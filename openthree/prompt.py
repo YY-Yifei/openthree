@@ -200,7 +200,22 @@ def build_attached_block(reg: Registry) -> str:
     return ATTACHED_PROMPT_TEMPLATE.format(body="\n\n".join(chunks))
 
 
-def build_system_block(ws: Workspace, reg: Registry, *, model: str) -> str:
+# 闲时（无命令的自主回合）在 system **末尾**追加的一句。
+#
+# 为什么不写进 `.openthree/prompts/system-prompts.md`（「一」）：那是模型的自我
+# 定义，写进去之后**普通任务也会读到**「此刻是你的自主时间」—— 一句在任务态为假
+# 的话。它是**这一回合的事实**，只能由内核按回合追加。
+# 为什么不放在自维护段：那一段的段头明写「不是用户说的话，也不是新的指令」，
+# 而这一句要站在**指令位**（它说的是「你现在处在什么处境」）。
+# 放末尾：前缀缓存按字节命中，追加在末尾 ⇒ 命中覆盖到 system 结束为止，
+# 代价只是这一行之后的内容重算一次。
+AUTONOMOUS_NOTE = (
+    "**此刻是你的自主时间**：没有人在等你的答复，也没有人给你下命令；"
+    "这几步读什么、想什么、改不改自己、什么时候收，都由你判断。")
+
+
+def build_system_block(ws: Workspace, reg: Registry, *, model: str,
+                       autonomous: bool = False) -> str:
     """`messages[0]` 的**唯一真源**：一 + 内核常量 + 附随提示词。
 
     生产路径（`build_messages`）与诊断视图（`build_runtime_block`）都从这里取，
@@ -208,12 +223,14 @@ def build_system_block(ws: Workspace, reg: Registry, *, model: str) -> str:
     头注释里的三段划分就是这三行。
 
     附随段为空时，输出与「没有这个功能」**逐字节相同**：这是「不写就是零」
-    在渲染侧的落点，由测试里的不变量守着。
+    在渲染侧的落点，由测试里的不变量守着。`autonomous=False` 时同理 ——
+    `True` 时多出来的只有末尾那段 `AUTONOMOUS_NOTE`。
     """
     base = (f"{ws.read_system_prompt().strip()}\n\n"
             f"{build_static_block(ws, reg, model=model)}")
     attached = build_attached_block(reg)
-    return f"{base}\n\n{attached}" if attached else base
+    text = f"{base}\n\n{attached}" if attached else base
+    return f"{text}\n\n{AUTONOMOUS_NOTE}" if autonomous else text
 
 
 def _profile_line(ws: Workspace, user: List[Any]) -> str:
@@ -282,7 +299,8 @@ def build_runtime_block(ws: Workspace, reg: Registry, *, model: str, iteration: 
                         fold_range: str = "",
                         context_stats: Optional[Dict[str, Any]] = None,
                         limits_stats: Optional[Dict[str, Any]] = None,
-                        round_stats: Optional[Dict[str, Any]] = None) -> str:
+                        round_stats: Optional[Dict[str, Any]] = None,
+                        autonomous: bool = False) -> str:
     """三段拼成一份完整处境（system + 自维护段 + 此刻段）。
 
     `build_messages` 发请求时刻意把三段**分开发**（一段进 system、两段排历史之后），
@@ -296,7 +314,7 @@ def build_runtime_block(ws: Workspace, reg: Registry, *, model: str, iteration: 
     不含本轮任务正文：它不在这三段里，而是 history 末尾的一条 user 消息
     （见 `CURRENT_INPUT_TEMPLATE`）。想看任务请读 `ws.current_task_text()`。
     """
-    system = build_system_block(ws, reg, model=model)
+    system = build_system_block(ws, reg, model=model, autonomous=autonomous)
     context = build_context_block(ws)
     situation = build_situation_block(iteration=iteration, max_iterations=max_iterations,
                                       last_action=last_action, fold_range=fold_range,
@@ -469,7 +487,8 @@ def build_messages(ws: Workspace, reg: Registry, history: List[Dict[str, Any]], 
                    last_action: str = "", fold_range: str = "",
                    context_stats: Optional[Dict[str, Any]] = None,
                    limits_stats: Optional[Dict[str, Any]] = None,
-                   round_stats: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
+                   round_stats: Optional[Dict[str, Any]] = None,
+                   autonomous: bool = False) -> List[Dict[str, Any]]:
     """组装完整 messages：system + 历史 + 自维护段 + 此刻段。
 
     消息序列与各自的角色：
@@ -489,7 +508,7 @@ def build_messages(ws: Workspace, reg: Registry, history: List[Dict[str, Any]], 
     并进 system ⇒ 匹配长度 = 系统提示词那 2.8k tok；
     排在后面 ⇒ 匹配长度 = system + tools + 全部历史。
     """
-    system = build_system_block(ws, reg, model=model)
+    system = build_system_block(ws, reg, model=model, autonomous=autonomous)
     context = build_context_block(ws)
     situation = build_situation_block(iteration=iteration,
                                       max_iterations=max_iterations,

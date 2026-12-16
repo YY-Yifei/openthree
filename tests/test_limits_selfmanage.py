@@ -22,9 +22,13 @@ def _write(ws, **kw):
 def test_workspace_seeds_limits(ws: Workspace):
     assert ws.limits_file.exists()
     data = json.loads(ws.limits_file.read_text(encoding="utf-8"))
-    assert set(data) == {"max_iterations", "max_tokens",
-                         "tool_result_limit", "temperature", "max_rounds"}
-    assert all(v is None for v in data.values())        # 种子 = 全交给内核默认
+    assert set(data) == {"max_iterations", "max_tokens", "tool_result_limit",
+                         "temperature", "max_rounds", "wander"}
+    # 五个运行边界 = 全交给内核默认；`wander` 是闲时开关（装上即生效）。
+    assert all(data[k] is None for k in ("max_iterations", "max_tokens",
+                                         "tool_result_limit", "temperature",
+                                         "max_rounds"))
+    assert data["wander"] == {"enabled": True, "at": ["12:00", "00:00"]}
 
 
 def test_agent_defaults_when_file_null(make_agent):

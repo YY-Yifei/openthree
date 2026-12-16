@@ -42,6 +42,7 @@ from typing import Any, Callable, Dict, List, NamedTuple, Optional
 from . import cancel
 
 from .attach import attach_file
+from .community import community_available, community_builtins
 from .decide import optional_builtins
 from .kernel import KERNEL
 from .multimodal import ImageResult
@@ -2989,7 +2990,8 @@ BUILTIN_FUNCTIONS: Dict[str, Any] = {
 }
 
 
-def installed_builtins(*, attach: bool = False) -> Dict[str, Any]:
+def installed_builtins(*, attach: bool = False,
+                       community: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """本次进程真正注册的内置工具 = 常驻集 + 条件集。
 
     `BUILTIN_FUNCTIONS` 是**常驻集**（无条件注册），`optional_builtins()` 是
@@ -2999,13 +3001,20 @@ def installed_builtins(*, attach: bool = False) -> Dict[str, Any]:
     算好传进来。判据只有这一处 —— 于是「没有承载者就没有这个工具」是机制的结论，
     而不是某段文案的说法。
 
+    `community` 是另一条条件：传**磁盘上的 policy 缓存**，其中说「这个部署有
+    社区面」才并入 `community_*`。注册期只读缓存、**绝不发网络请求**；运行期
+    探测到社区面后由 `Registry.register_builtin` 补装一次。
+
     要在**注册期**调它一次（`Runtime.__init__` / `cli_tool.setup_offline_kernel`）：
-    工具集是注册期产物，会话中途增减会让 system 前缀每步都变。
+    工具集决定 system 前缀。运行期只允许**一次**条件装载（社区面出现）——
+    它代表世界出现了，代价是一次前缀重建，与 `reload_functions` 同性质。
     """
     out = dict(BUILTIN_FUNCTIONS)
     out.update(optional_builtins())
     if attach:
         out["attach_file"] = attach_file
+    if community_available(community):
+        out.update(community_builtins(community))
     return out
 
 

@@ -1057,6 +1057,10 @@ class A2aChannel(Channel):
         # `run()` 的「检查 stopping + 标记已服务」与 `stop()` 的 shutdown 互斥要用的锁
         self._lifecycle = threading.Lock()
         self._registrar: Optional[threading.Thread] = None
+        # 闲时线程（`openthree/wander.py`）：由 `-d` 的启动路径挂上来。
+        # None = 本进程不跑闲时（`-i` / 单次任务 / 测试）。心跳一个字节不动 ——
+        # 它看着像现成的时钟，但 `--a2a-no-register` 下根本没有那条线程。
+        self.wander: Optional[Any] = None
         # 回调投递：一条 FIFO 工作线程 + 一个无界队列。线程**按需启动**（第一次有
         # 任务登记了回调地址时才起），因为 handle_rpc 在没有 run() 的测试里也会被调。
         self._push_lock = threading.Lock()
@@ -1454,6 +1458,15 @@ class A2aChannel(Channel):
                           url=self.card_url, input_modes=self.input_modes(),
                           output_modes=self.output_modes())
 
+    def attach_wander(self, loop: Any) -> None:
+        """挂上闲时线程（只由 `-d` 的启动路径调用）。
+
+        挂上来只做两件事：入站消息到达时让它在下一个步边界收手（信号由
+        `ChannelManager._make_handler` 发 —— 那个入口对所有频道生效），进程退出时
+        把它 join 掉（`stop`）。调度不在频道里 —— 到点与否由它自己看钟。
+        """
+        self.wander = loop
+
     # --- 生命周期 -----------------------------------------------------
     def run(self) -> None:
         self._load_options()
@@ -1509,6 +1522,11 @@ class A2aChannel(Channel):
         # 收尾顺序是刻意的：`_fail_all` 会把「服务退出」这条结论**入队**，随后的
         # `_push_stop` 才让它有机会真的送出去（有上限，别让退出卡在别人的网络上）。
         self._push_stop()
+        # 闲时先收：它可能正攥着 `_run_lock` 跑一轮。收的顺序与 registrar 相同，
+        # 先清引用再 join —— 重复调用 stop() 时第二次看到的是 None。
+        wander, self.wander = self.wander, None
+        if wander is not None:
+            wander.stop()
         registrar, self._registrar = self._registrar, None
         if registrar is not None:
             registrar.join(timeout=2.0)
@@ -1858,6 +1876,9 @@ class A2aChannel(Channel):
                  "blocking": blocking, "run": run_id},
         )
         # emit 立刻返回：真正跑 ReAct 的是桥的工作线程。跑完它调 send_text 改状态。
+        # 「入站消息 ⇒ 闲时让位」不挂在这里，挂在 manager 的消息入口 —— 那个入口
+        # 对所有频道生效（微信 / 钉钉与 A2A 共用同一把运行锁），挂在这里就只能覆盖
+        # A2A 一条来源。同一条判据只写一处。
         self.emit(msg)
 
         # 等到答案再回（`_client_waits` 解释了为什么缺省就等）。事件在**锁里**取的：

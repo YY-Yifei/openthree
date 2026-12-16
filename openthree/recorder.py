@@ -42,7 +42,8 @@ FLUSH_INTERVAL = 2.0   # 至少间隔多少秒
 # 事后就分不清「真收尾了但状态写错」与「进程被 kill」。
 # `canceled` 是**奉命收工**，与 interrupted（Ctrl-C）语义不同：报告要分得开
 # 「调用方要求停」与「人在终端按了 Ctrl-C」，所以它是独立终态，不是别名。
-_TERMINAL_STATUSES = ("done", "unfinished", "interrupted", "error", "canceled")
+_TERMINAL_STATUSES = ("done", "unfinished", "interrupted", "error", "canceled",
+                      "wander")
 
 
 def _jsonable(obj: Any) -> Any:

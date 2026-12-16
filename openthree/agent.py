@@ -70,8 +70,10 @@ CONTEXT_BUDGET_RATIO = 0.5
 # 所以这是真·不可被模型绕过的开关；不设则由策略文件说了算）。
 CONTEXT_AUTOFOLD_ENV = "OPENTHREE_CONTEXT_AUTOFOLD"
 
-# 「运行边界」的硬闸：环境变量非空且为真值时，limits.json 里的一切旋钮都被冻结
-# （模型改不动）。这是它绕不过的一层 —— 与 OPENTHREE_CONTEXT_AUTOFOLD 对称。
+# 「运行边界」的硬闸：环境变量非空且为真值时，limits.json 里的五个运行边界旋钮
+# 与闲时开关（`wander`）都被冻结（模型改不动）。这是它绕不过的一层 ——
+# 与 OPENTHREE_CONTEXT_AUTOFOLD 对称。闲时那一条的语义是「人类把决定权收回去
+# 了」，其中包含「不许自己决定什么时候跑」——**不是**「所以你可以随时自己跑」。
 LIMITS_LOCK_ENV = "OPENTHREE_LIMITS_LOCK"
 
 # 「轮」的内核默认上限：一次任务最多自动接力几轮。
@@ -159,7 +161,9 @@ class Agent:
                  round_index: int = 1,
                  round_budget: Optional[int] = None,
                  next_round_summary: str = "",
-                 cancel_token: Optional[cancel.CancelToken] = None) -> None:
+                 cancel_token: Optional[cancel.CancelToken] = None,
+                 no_task: bool = False,
+                 autonomous_prompt: bool = False) -> None:
         self.ws = workspace
         self.reg = registry
         self.llm = llm
@@ -210,6 +214,12 @@ class Agent:
         # 在第一步注入成一条独立的 user 消息（与任务文本配对），供跨轮还原。
         self.current_images: List[str] = []
         self.task_text: str = ""
+        # 「本轮没有任务」（闲时）：命令位渲染成「（空）」，**不回退读盘** ——
+        # 磁盘上的旧任务不属于这一回合，把它读回来等于伪造输入。
+        self.no_task = bool(no_task)
+        # 「此刻是自主时间」：只影响 system 末尾那一行与终态（`wander`）。
+        # 与 `self.autonomous`（= 本场还会不会有人接着跑轮）是两件事，别合并。
+        self.autonomous_prompt = bool(autonomous_prompt)
         # 「本轮输入」那条 history 消息：正文与图片变了就原地刷新（幂等），
         # 保持「它永远是 history 里最后一条人话」这个位置不变量。
         self._current_input_msg: Optional[Dict[str, Any]] = None
@@ -364,7 +374,9 @@ class Agent:
         """读 `.openthree/limits.json`（模型可写）到 `self._limits_file_data`。
 
         文件缺失/损坏时安静回退到空 dict（= 全部走内核默认）—— 自管不是必需品，
-        坏了也不能把循环拖死。只认已知的五个键。
+        坏了也不能把循环拖死。**读回整份 dict**：除了五个运行边界旋钮，同一份
+        文件里还住着 `wander`（闲时开关与时刻表，由 `wander.read_config` 读）——
+        这里若只挑已知键，下一次写回就会把它当脏数据清掉。
         """
         data: Dict[str, Any] = {}
         try:
@@ -693,6 +705,7 @@ class Agent:
                 context_stats=self.history_stats(),
                 limits_stats=self.limits_stats(),
                 round_stats=self.round_stats(),
+                autonomous=self.autonomous_prompt,
             )
             self.progress.llm_start(self.llm.config.model)
             # 推理强度**只在人类显式给了时才传**：`chat()` 多了一个可选参数，
@@ -1003,9 +1016,11 @@ class Agent:
         续轮（round 2+）没有新输入，`task_text` 是空的 —— 此时回退到磁盘上的
         结构化真源，让「本轮要做什么」照旧看得见；纯图片输入（有图无字）则记成
         「（图片输入）」，绝不回退到磁盘上的旧任务。
+        **无任务回合**（`no_task`，闲时）连这条回退也不走：磁盘上的任务不属于这一
+        回合，把它读回来等于伪造输入 —— 于是命令位落到「（空）」。
         """
         text = (self.task_text or "").strip()
-        if not text and not self.current_images:
+        if not text and not self.current_images and not self.no_task:
             try:
                 text = self.ws.current_task_text().strip()
             except Exception:  # noqa: BLE001

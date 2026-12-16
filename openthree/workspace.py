@@ -252,13 +252,19 @@ _CONTEXT_SEED = """\
 # 运行边界：每轮步数上限 / 整场最多轮数 / 生成长度 / 工具结果宽度。
 # null = 用内核默认（模型可改）。
 # 与 context.json 同源：模型用 set_limits 写它、每步被 Agent 重读。
+# `wander` 是 A2A 常驻进程的闲时开关与时刻表（`openthree/wander.py` 读）：
+# 两个键、没有第三个 —— 步数与轮数一律用上面的全局值，不造第二份。
 _LIMITS_SEED = """\
 {
   "max_iterations": null,
   "max_tokens": null,
   "tool_result_limit": null,
   "temperature": null,
-  "max_rounds": null
+  "max_rounds": null,
+  "wander": {
+    "enabled": true,
+    "at": ["12:00", "00:00"]
+  }
 }
 """
 

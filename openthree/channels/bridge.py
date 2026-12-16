@@ -52,6 +52,9 @@ def _final_state(status: str, delivered: bool, spent: float) -> tuple:
 
     `unfinished`（撞到步数上限没 finish）仍算「有答复」：答案是完整的，只是这活
     没收尾 —— 标 ⚠ 会让人以为出错了，所以在细节里写清，状态仍是完成。
+
+    `wander` 是闲时回合的终态（没有命令、自己活了一场）。它不经过桥，但终态
+    枚举是同一份词表：漏掉它，下一次在桥里跑无命令回合时会被当成「空状态」。
     """
     used = f"用时 {spent:.0f}s"
     if status == "error":

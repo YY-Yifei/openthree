@@ -466,7 +466,8 @@ def main(argv=None) -> int:
     # --auto 跑到轮数上限却仍有活（计划未完成 / 撞步数上限）时不算成功：
     # 退出码非 0，CI / 脚本才判得出「长任务其实没做完」。
     unfinished = bool(doc.get("auto_unfinished")) if args.auto > 0 else False
-    return 0 if doc.get("status") == "done" and not unfinished else 1
+    # `wander` 是闲时回合的终态（没有命令、自己活了一场）—— 同样是一次正常收尾。
+    return 0 if doc.get("status") in ("done", "wander") and not unfinished else 1
 
 
 def _upgrade_check(project_dir: Path) -> int:
@@ -861,8 +862,9 @@ def _a2a_flag(args) -> Optional[bool]:
     * 不判 `upgrade` → `-u` 走 `_interactive(..., no_channels=True, ...)`，在调用点硬关
       频道，而 `args.no_channels` 仍是 False —— 只看它会漏。
 
-    判「会起」而不是「已起」：`Runtime.__init__` 装配工具集时频道还没装配。精确到
-    「已起」就得让工具集在进程中途变化，system 前缀每步都变（见 `installed_builtins`）。
+    判「会起」而不是「已起」：`Runtime.__init__` 装配工具集时频道还没装配。
+    注册期定初始集；运行期只允许一次条件装载（社区面出现），代价是一次前缀重建
+    （见 `installed_builtins`）。
     """
     if args.a2a:
         return True
@@ -915,6 +917,10 @@ def _daemon(rt: Runtime, args) -> int:
             # 与别的频道并存时继续等它们，但错误已经说到 stderr 上了。
             if len(mgr.statuses) == 1:
                 return 1
+        else:
+            # 闲时只在 A2A **真的在服务**时开：这套机制的立论是「这个进程在网络上
+            # 有个名字」。端口被占 / 没 bind 上时开了它，到点仍会自己跑一整场。
+            _start_wander(rt, mgr, bridge, quiet=args.quiet)
         error = mgr.wait()
         if error:
             # 非零：端口被占 / 频道起不来，脚本与 CI 要能判出来
@@ -926,6 +932,43 @@ def _daemon(rt: Runtime, args) -> int:
         mgr.stop()
         rt.end_session()
     return code
+
+
+def _start_wander(rt, mgr, bridge, *, quiet: bool) -> None:
+    """`-d` 里给 A2A 频道挂上闲时线程（`-i` 不挂）。
+
+    为什么只在 `-d`：`-i` 下频道与控制台**共用同一个会话与同一把锁**，闲时一跑，
+    人敲一行就要等到闲时结束。也不做手动命令 —— 要手动试，把 `wander.at` 改成
+    两分钟后的时刻即可（磁盘即状态、不必重启）。
+    """
+    from .channels.a2a import A2aChannel
+    from .wander import WanderLoop, read_config
+
+    cfg = read_config()
+    if not cfg["enabled"]:
+        print("[wander] 闲时未启用（limits.json 的 wander.enabled=false，"
+              "或 OPENTHREE_LIMITS_LOCK 已冻结）", flush=True)
+        return
+    channels = [st for st in getattr(mgr, "statuses", [])
+                if isinstance(getattr(st, "channel", None), A2aChannel)]
+    if not channels:
+        return
+    # `--quiet` 必须真的安静：`say=None` 的语义是「用默认打印」，不是「不打印」。
+    say = ((lambda text: None) if quiet
+           else (lambda text: print(f"[wander] {text}", flush=True)))
+    loop = WanderLoop(rt, bridge, name=channels[0].config.name, say=say)
+    # 一个进程只跑一条闲时线程：它与 `rt`、`bridge` 都是单例；**每条 A2A 频道都
+    # 挂上它**，`stop()` 才能把线程收掉（重复 stop 是安全的）。
+    for st in channels:
+        st.channel.attach_wander(loop)
+    # 让位信号挂在 manager 的消息入口：那个入口对所有频道生效（它们共用同一把
+    # 运行锁），只挂在 A2A 的 `_rpc_send` 上会漏掉微信 / 钉钉来的消息。
+    if hasattr(mgr, "attach_wander"):
+        mgr.attach_wander(loop)
+    loop.start()
+    times = "、".join(f"{h:02d}:{m:02d}" for h, m in cfg["at"])
+    print(f"[wander] 闲时已启用：每天 {times} 自己活一场"
+          "（关掉：limits.json 的 wander.enabled=false）", flush=True)
 
 
 def _split_image_arg(raw: str) -> list:

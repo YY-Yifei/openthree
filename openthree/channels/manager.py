@@ -118,8 +118,18 @@ class ChannelManager:
             channel = next((s.channel for s in self.statuses if s.config.name == cfg.name), None)
             if channel is None:
                 return
+            # 有消息进来 ⇒ 闲时在下一个步边界让位。挂在这个入口（而不是某个频道
+            # 的 RPC 路径）是因为所有频道共用同一把 `_run_lock`：只挂 A2A，
+            # 微信 / 钉钉来的消息就得等整场闲时跑完。
+            wander = getattr(self, "wander", None)
+            if wander is not None:
+                wander.request_yield("有入站消息")
             self.bridge.submit(msg, channel.send_text)
         return handler
+
+    def attach_wander(self, loop: Any) -> None:
+        """挂上闲时线程的引用（只用来「有消息 ⇒ 让位」，不参与调度）。"""
+        self.wander = loop
 
     # --- 启停 ---------------------------------------------------------
     def start(self) -> int:
@@ -258,7 +268,7 @@ def has_configured_channels(ws: Any) -> bool:
 
 
 # 能把文件随答复送回去的频道类型。新增一个这样的频道时，在这里加一行 ——
-# 它决定 `attach_file` 在不在工具集里（注册期一次判定，见 `installed_builtins`），
+# 它决定 `attach_file` 在不在工具集里（注册期定初始集，见 `installed_builtins`），
 # **不**决定文件发不发得出去：那由频道自己的 `outbound_roots` 决定，工具调用时
 # 会老实回一句「这次答复发不出文件」。
 FILE_CAPABLE_TYPES = frozenset({"a2a", "wechat"})

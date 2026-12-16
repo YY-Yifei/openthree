@@ -97,6 +97,7 @@ def setup_offline_kernel(project_dir: Optional[str] = None) -> Any:
     否则``read_file`` 这类只读命令会在人随便一个目录里凭空建出工作区。
     """
     from .builtins import installed_builtins
+    from .community import load_policy_cache
     from .kernel import KERNEL
     from .registry import Registry
     from .workspace import Workspace
@@ -107,7 +108,9 @@ def setup_offline_kernel(project_dir: Optional[str] = None) -> Any:
         ws.init()                      # 幂等：已存在的内容不覆盖
 
     reg = Registry(ws)
-    for name, func in installed_builtins().items():
+    # 与 `Runtime.__init__` 同一条判据：注册期只读磁盘缓存，不发网络请求。
+    # 少了这一份，`python -m openthree.tools --list` 就看不见社区工具。
+    for name, func in installed_builtins(community=load_policy_cache(ws.dir)).items():
         reg.register_builtin(name, func)
 
     KERNEL.workspace = ws
