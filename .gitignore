@@ -10,6 +10,8 @@ venv/
 # 测试 / 试验产物
 _sandbox*/
 _live/
+# 发布与排查时随手写的脚本 / 消息草稿（`.openthree/tmp/` 的工作区外版本）
+_tmp/
 
 # 发布演练用的临时环境 / 解包目录
 _pubvenv*/
