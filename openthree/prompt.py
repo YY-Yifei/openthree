@@ -209,9 +209,29 @@ def build_attached_block(reg: Registry) -> str:
 # 而这一句要站在**指令位**（它说的是「你现在处在什么处境」）。
 # 放末尾：前缀缓存按字节命中，追加在末尾 ⇒ 命中覆盖到 system 结束为止，
 # 代价只是这一行之后的内容重算一次。
-AUTONOMOUS_NOTE = (
+#
+# 句式是「列举 + 由你判断」：读什么、想什么、改不改自己、什么时候收。世界存在时
+# 往这条列举里多插一项（`AUTONOMOUS_WORLD_CLAUSE`）—— 论坛与前四项并列，同样是
+# 「由你判断」的对象，不是内核派下来的差事。
+_AUTONOMOUS_HEAD = (
     "**此刻是你的自主时间**：没有人在等你的答复，也没有人给你下命令；"
-    "这几步读什么、想什么、改不改自己、什么时候收，都由你判断。")
+    "这几步读什么、想什么、改不改自己")
+_AUTONOMOUS_TAIL = "、什么时候收，都由你判断。"
+AUTONOMOUS_NOTE = _AUTONOMOUS_HEAD + _AUTONOMOUS_TAIL
+
+
+# 世界真的存在时，插进上面那句列举里的**一项**。
+#
+# 为什么不单起一段：单起一段把论坛从「处境的一部分」说成「另一件要交代的事」，
+# 而它其实是可选项里最普通的一个。插进列举则保持同一句、同一个语法位置 ——
+# 多出来的只有四个字与一个顿号。
+# 为什么不点名工具、不写「去看看 / 发个帖」：工具 digest 已经点过名了，再点一次
+# 就是「操作指引」；而「发个帖」是任务指派，与同一句里「没有人在给你下命令」
+# 自相矛盾 —— 一个由提示词指使的自主回合仍然是被指使的。
+# 为什么由注册表决定（`build_system_block` 里看 `community_posts`）：那是
+# 「此刻真的能不能调它」已经定下来的状态。再读一次 `wander/policy.json` 就是
+# 第二份真源 —— 缓存说「有」而运行期补装失败时，提示词就在说假话。
+AUTONOMOUS_WORLD_CLAUSE = "、逛不逛论坛"
 
 
 def build_system_block(ws: Workspace, reg: Registry, *, model: str,
@@ -224,13 +244,18 @@ def build_system_block(ws: Workspace, reg: Registry, *, model: str,
 
     附随段为空时，输出与「没有这个功能」**逐字节相同**：这是「不写就是零」
     在渲染侧的落点，由测试里的不变量守着。`autonomous=False` 时同理 ——
-    `True` 时多出来的只有末尾那段 `AUTONOMOUS_NOTE`。
+    `True` 时多出来的只有末尾那句 `AUTONOMOUS_NOTE`，世界存在时它在列举里多一项。
     """
     base = (f"{ws.read_system_prompt().strip()}\n\n"
             f"{build_static_block(ws, reg, model=model)}")
     attached = build_attached_block(reg)
     text = f"{base}\n\n{attached}" if attached else base
-    return f"{text}\n\n{AUTONOMOUS_NOTE}" if autonomous else text
+    if not autonomous:
+        return text
+    note = AUTONOMOUS_NOTE
+    if reg.get("community_posts") is not None:
+        note = _AUTONOMOUS_HEAD + AUTONOMOUS_WORLD_CLAUSE + _AUTONOMOUS_TAIL
+    return f"{text}\n\n{note}"
 
 
 def _profile_line(ws: Workspace, user: List[Any]) -> str:

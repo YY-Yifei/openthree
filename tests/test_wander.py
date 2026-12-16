@@ -21,8 +21,9 @@ from datetime import datetime
 import pytest
 
 from openthree import _ed25519, _jcs, community, wander
-from openthree.builtins import installed_builtins
-from openthree.prompt import AUTONOMOUS_NOTE, build_runtime_block, build_system_block
+from openthree.builtins import community_builtins, installed_builtins
+from openthree.prompt import (AUTONOMOUS_NOTE, AUTONOMOUS_WORLD_CLAUSE,
+                              build_runtime_block, build_system_block)
 from openthree.runtime import Runtime
 
 
@@ -154,6 +155,32 @@ def test_autonomous_note_only_at_tail(tmp_path):
     base = build_system_block(rt.ws, rt.registry, model="m")
     auto = build_system_block(rt.ws, rt.registry, model="m", autonomous=True)
     assert auto == base + "\n\n" + AUTONOMOUS_NOTE
+
+
+def test_autonomous_world_clause_only_when_community_exists(tmp_path):
+    """「逛不逛论坛」只在该能力真的在时出现 —— 判据是注册表，不是第二份缓存。
+
+    三半都要守：没有世界时那一句**逐字节**就是原句（不写就是零）；
+    有世界时多出来的只有列举里的那一项（同一句、同一位置）；
+    人来的回合两样都看不到（与 `AUTONOMOUS_NOTE` 同一条按回合的判据）。
+    """
+    rt = _rt(tmp_path)
+    auto = build_system_block(rt.ws, rt.registry, model="m", autonomous=True)
+    assert auto.endswith(AUTONOMOUS_NOTE)
+    assert AUTONOMOUS_WORLD_CLAUSE not in auto
+
+    for name, fn in community_builtins(
+            {"community": True, "apiBase": "http://x"}).items():
+        rt.registry.register_builtin(name, fn)
+
+    auto2 = build_system_block(rt.ws, rt.registry, model="m", autonomous=True)
+    # 只比末尾那句：工具数那一行与 digest 也变了，那是工具真的装上了的证据。
+    tail = auto2[auto2.rindex("**此刻是你的自主时间**"):]
+    assert tail == AUTONOMOUS_NOTE.replace(
+        "、什么时候收", AUTONOMOUS_WORLD_CLAUSE + "、什么时候收")
+    plain = build_system_block(rt.ws, rt.registry, model="m")
+    assert AUTONOMOUS_WORLD_CLAUSE not in plain
+
 
 
 def test_autonomous_system_seen_is_sent(tmp_path):
