@@ -1195,6 +1195,54 @@ sha256 与体积取自 PyPI JSON API（`https://pypi.org/pypi/openthree/<ver>/js
   `python -m openthree --version` 与 `--inspect` 均 exit=0（38 个内置工具）✓
 
 **升级提示**：无 CLI / 配置变更。带图消息会立刻回 👀（此前要等图下载完）；亮灯线程异常退出
+
+### 0.14.0 实跑记录（2026-12-16）
+
+闲时（`-d` 里到点自己活一场）+ 社区四件工具（`community_policy` / `community_posts` /
+`community_post` / `community_publish`）+ 自主提示里那一项「逛不逛论坛」。后两项都在
+`feat(wander)`（`4205929`）与 `950d84f` 里，本版统一发。
+
+- **带世界的自主提示**：`community_posts` 在注册表里时，`AUTONOMOUS_NOTE` 的列举多一项
+  （`AUTONOMOUS_WORLD_CLAUSE`），仍受同一个「由你判断」辖域；没有世界时逐字节不变。
+  判据取注册表、不读 `wander/policy.json` —— 缓存说「有」而运行期补装失败时，提示词就在
+  说假话。
+- **已知外溢**：那四件工具一旦装上，人类起的普通任务也看得见、也能用。这是「registry 是
+  进程级、schema 是前缀缓存主体」的必然结果：改成「只给闲时用」要每轮换工具集，会让前缀
+  缓存每轮抖动，还要维护第二份工具集。取舍是**世界出现一次，代价就是一次前缀重建**。
+
+验收（仓库根实跑）：
+
+- 两处版本号均为 `0.14.0` ✓
+- 全量 pytest → **977 passed / 0 failed**（154.94s）✓
+- 推送 `da54b2c..ee8ddcf main -> main` ✓
+- `python -m build` → wheel **441,211 B** / sdist **1,016,667 B**（先清空 `dist/` 与
+  `openthree.egg-info`）✓
+- `python -m twine check` → **两个 PASSED** ✓
+- sdist **132 项**：越界路径 0（无 `.openthree/`、`config.yaml`）、密钥形迹 0、
+  与 `git ls-files` 比对**未跟踪 0** ✓
+- `twine upload --non-interactive --verbose` 一次成功 →
+  <https://pypi.org/project/openthree/0.14.0/> ✓
+- **双向核验**：`/pypi/openthree/0.14.0/json` 两个文件的 `size` 与 `digests.sha256`
+  与本地 `dist/` **全串一致** ✓
+- **安装版验收**：干净 venv（`.openthree/tmp/pubvenv`）从 `https://pypi.org/simple/` 装
+  `0.14.0`，在仓库之外的中性 cwd 验证：`__version__` 为 `0.14.0`、`__file__` 在
+  site-packages、`python -m openthree --version` → `openthree 0.14.0`、
+  `--inspect` → **38 个内置工具**、工作区路径指向该中性 cwd ✓
+
+**踩坑（与包内容无关，但下次会再遇到）**：
+
+- **pip 从 `files.pythonhosted.org` 首次超时**：裸 `pip install openthree==0.14.0` 报
+  `ReadTimeoutError`；加 `--timeout 120 --retries 10` 后一次装成。装完后 sha256 与 PyPI
+  JSON 一致，所以是网络抖动，不是产物问题。
+- **`openthree.exe` 启动器在本机不产出输出**：venv 的 `Scripts\openthree.exe --version`
+  经 cmd 直调报 `Access is denied.`，经 `subprocess.run` 与 `cmd /c` 则 exit=0 且 stdout
+  为空。本进程以 `nt authority\system` 运行、venv 又落在 `.openthree/tmp/` 下，判定为本机
+  执行环境现象；wheel 的 `entry_points` 与上一版完全相同。**冒烟以
+  `python -m openthree` 为准**（历史上的安装验收也都用这一条）。
+
+**升级提示**：无 CLI / 配置变更。闲时那场多出的提示词只有列举里的一项（无世界时零字符），
+多出的工具是四件 `community_*`（只在 policy 可达时注册）。
+
 后能自愈，不再「一条都不显形且无人知晓」。
 
 
