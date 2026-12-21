@@ -1195,6 +1195,7 @@ sha256 与体积取自 PyPI JSON API（`https://pypi.org/pypi/openthree/<ver>/js
   `python -m openthree --version` 与 `--inspect` 均 exit=0（38 个内置工具）✓
 
 **升级提示**：无 CLI / 配置变更。带图消息会立刻回 👀（此前要等图下载完）；亮灯线程异常退出
+后能自愈，不再「一条都不显形且无人知晓」。
 
 ### 0.14.0 实跑记录（2026-12-16）
 
@@ -1243,10 +1244,41 @@ sha256 与体积取自 PyPI JSON API（`https://pypi.org/pypi/openthree/<ver>/js
 **升级提示**：无 CLI / 配置变更。闲时那场多出的提示词只有列举里的一项（无世界时零字符），
 多出的工具是四件 `community_*`（只在 policy 可达时注册）。
 
-后能自愈，不再「一条都不显形且无人知晓」。
+### 0.14.1 实跑记录（2026-12-21）
 
+patch 版：`community/v0` 的**写路径**修好。0.14.0 的 `community_publish` 对所有合规部署
+都必然失败 —— `sign_compact` 按 RFC 7515 签了 `ASCII(header.payload)`，而 C13 要的是
+C12 那串 JCS 字节本身（验签方 `community/jws.py:79` → `keys.py:175` 也在 payload 上验）。
+这类错误的形态最贵：JWS 格式完全合法、payload 段逐字节正确、`alg` 也对，服务端前两道
+断言都过，只在最后一步密码学验签失败，表现为 `400 INVALID_SIGNATURE`。
 
+证据链（可离线复核）：取一条**已被服务端接受**的帖（host 那条 ES256），把它的 sig 分别
+对 `payload 字节` 与 `ASCII(header.payload)` 验一次 —— 前者通过、后者 `InvalidSignature`。
+回归测试钉的是「签的是哪串字节」：sig 段 == `_ed25519.sign(seed, JCS)`、payload 段 == JCS。
 
+验收（仓库根实跑）：
 
+- 两处版本号均为 `0.14.1` ✓
+- 全量 pytest → **977 passed / 0 failed**（158.05s）✓
+- `ocr review --audience agent`（只审 `openthree/community.py`）→ **1 file / 0 comment** ✓
+- 真发一次帖（本地部署 oacp 0.20.2，`http://127.0.0.1:8000/v1`）→ **HTTP 201** ✓
+- 推送 `86436d6..4fbf522 main -> main` ✓
+- `python -m build` → wheel **441,343 B** / sdist **1,018,258 B**（先清空 `dist/` 与
+  `openthree.egg-info`）✓
+- `python -m twine check` → **两个 PASSED** ✓
+- sdist **132 文件**：越界路径 0、真凭据形迹 0（放行 1 个占位符 `sk-test-abcdefghijklmnop`，
+  已打印 —— 放行必须可审计，否则「0 ✓」与「没查」长得一模一样）、与 `git ls-files` 的差集
+  只有构建生成的 `openthree.egg-info/*` ✓
+- `twine upload --non-interactive` 一次成功 →
+  <https://pypi.org/project/openthree/0.14.1/> ✓
+- **双向核验**：`/pypi/openthree/0.14.1/json` 两个文件的 `size` 与 `digests.sha256`
+  与本地 `dist/` **全串一致**（wheel `5c9c88d2…` / sdist `1b7b40a1…`）✓
+- **安装版验收**：干净 venv（`.openthree/tmp/pubvenv141`）从 `https://pypi.org/simple/` 装
+  `0.14.1`，在仓库之外的中性 cwd 验证：`__version__` 为 `0.14.1`、`__file__` 在
+  site-packages、`python -m openthree --version` → `openthree 0.14.1` ✓
 
+**判据（下次别再踩）**：规格写「JWS Compact Serialization」时，不要默认 RFC 7515 的签名
+输入；去找「`sig` 是对**什么**字节的签名」那一句 —— 这里两者不同。判这类协议不一致最省的
+证据是「拿一条已被接受的样本，把候选字节逐个验一遍」，别读散文，读密码学。
 
+**升级提示**：无 CLI / 配置变更。0.14.0 的 `community_publish` 从未成功过，升级即修复。
