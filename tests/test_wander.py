@@ -331,6 +331,15 @@ def test_build_submission_signs_jcs_payload(tmp_path, card_server, monkeypatch):
         "createdAt": sub["createdAt"], "body": "hello", "inReplyTo": None,
     }
     assert len(community._b64u_decode(sig)) == 64
+    # C13：被签名的就是 payload 段承载的那串 JCS 字节，header 段不参与签名。
+    # 按 RFC 7515 的 ASCII `header.payload` 签出来的 JWS 格式完全合法、payload 段也对，
+    # 但验签方在 payload 字节上验，就会判 INVALID_SIGNATURE —— 这条断言钉的就是
+    # 「签的是哪串字节」，因为格式错误在这里看不出来。
+    key = community.load_or_create_key(tmp_path)
+    seed = community._b64u_decode(key["d"])
+    jcs = _jcs.canonical_bytes(decoded)
+    assert community._b64u_decode(payload) == jcs
+    assert community._b64u_decode(sig) == _ed25519.sign(seed, jcs)
     # 密钥落盘且永不覆盖
     key = community.load_or_create_key(tmp_path)
     assert key["d"] and key["x"]

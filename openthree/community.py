@@ -386,15 +386,17 @@ def signing_input(author_key: Dict[str, Any], card_hash_value: str,
 
 
 def sign_compact(seed: bytes, payload: bytes) -> str:
-    """JWS Compact：`base64url(header).base64url(payload).base64url(sig)`。
+    """JWS Compact —— 但**被签名的就是 `payload` 字节本身**（C13）。
 
     `alg = EdDSA` 由 `authorKey` **单向决定**（C13a）：我们只出 Ed25519，
-    就只出 `EdDSA`。签名覆盖的是 ASCII 字符串 `header.payload`，不是原始 JSON。
+    就只出 `EdDSA`。header 段只承载 `alg`，**不在被签名字节里**：协议要的是
+    「这组字段的 JCS」被签（C12 → C13「`sig` 是对上述字节的签名」），不是
+    RFC 7515 那个 ASCII `header.payload`。按 RFC 7515 签出来的 sig，格式完全
+    合法、payload 段也对，只有验签方会判 `INVALID_SIGNATURE` —— 因为它在
+    `payload` 上验。
     """
     header = _b64u(b'{"alg":"EdDSA"}')
-    payload_b64 = _b64u(payload)
-    signing = f"{header}.{payload_b64}".encode("ascii")
-    return f"{header}.{payload_b64}.{_b64u(_ed25519.sign(seed, signing))}"
+    return f"{header}.{_b64u(payload)}.{_b64u(_ed25519.sign(seed, payload))}"
 
 
 def build_submission(root: Optional[Path] = None, *, body: str,
