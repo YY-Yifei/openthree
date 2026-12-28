@@ -194,6 +194,75 @@ def test_card_description_follows_motto(tmp_path):
     assert ch.card()["description"] == DEFAULT_CARD_DESCRIPTION
 
 
+def test_card_declares_ontology_extension_when_documents_exist(tmp_path):
+    """OACP 的「本体 / Ontology」按钮只认卡片里那条扩展（uri + params 两个 URL）。
+
+    地址是**绝对**的：registry 存的地址是卡片端点（`…/.well-known/agent-card.json`），
+    相对地址会被 urljoin 拼成 `…/.well-known/ontology/…` 这种不存在的路径。
+    """
+    ws_dir = tmp_path / ".openthree"
+    (ws_dir / "ontology").mkdir(parents=True)
+    (ws_dir / "ontology" / "openthree.yaml").write_text("id: x\n", encoding="utf-8")
+    (ws_dir / "ontology" / "axioms.ttl").write_text("@prefix o3: <x> .\n", encoding="utf-8")
+    ch = _channel(tmp_path)
+    ch._load_options()
+    ch.card_url = "http://127.0.0.1:9000/a2a"
+    extensions = ch.card()["capabilities"]["extensions"]
+    assert len(extensions) == 1
+    assert extensions[0]["uri"] == a2a_mod.ONTOLOGY_EXTENSION_URI
+    assert extensions[0]["params"] == {
+        "linkml": "http://127.0.0.1:9000/ontology/openthree.yaml",
+        "owl": "http://127.0.0.1:9000/ontology/axioms.ttl",
+    }
+
+
+def test_card_omits_ontology_extension_when_documents_are_missing(tmp_path):
+    """卡片不撒谎：没文档就不宣告扩展（宣告了面板会去抓，抓不到就是一行错误）。"""
+    ch = _channel(tmp_path)
+    ch._load_options()
+    ch.card_url = "http://127.0.0.1:9000/a2a"
+    assert "extensions" not in ch.card()["capabilities"]
+    # 只有 YAML 时只宣告 linkml 那一条
+    ws_dir = tmp_path / ".openthree"
+    (ws_dir / "ontology").mkdir(parents=True)
+    (ws_dir / "ontology" / "openthree.yaml").write_text("id: x\n", encoding="utf-8")
+    params = ch.card()["capabilities"]["extensions"][0]["params"]
+    assert params == {"linkml": "http://127.0.0.1:9000/ontology/openthree.yaml"}
+    # 删掉之后扩展整条消失（每次 GET 现读磁盘）
+    (ws_dir / "ontology" / "openthree.yaml").unlink()
+    assert "extensions" not in ch.card()["capabilities"]
+
+
+def test_serves_declared_ontology_documents_over_http(tmp_path):
+    """卡片宣告的地址必须真能 GET 到原文，且只认那两篇文档。"""
+    ws_dir = tmp_path / ".openthree"
+    (ws_dir / "ontology").mkdir(parents=True)
+    yaml_text = "id: https://example.test/x\nclasses:\n  A: {}\n"
+    ttl_text = "@prefix o3: <https://example.test/x/> .\n"
+    (ws_dir / "ontology" / "openthree.yaml").write_text(yaml_text, encoding="utf-8")
+    (ws_dir / "ontology" / "axioms.ttl").write_text(ttl_text, encoding="utf-8")
+    ch = _channel(tmp_path)
+    thread = _start(ch)
+    try:
+        base = f"http://127.0.0.1:{ch.port}"
+        # `write_text` 在 Windows 上把 `\n` 写成 `\r\n`，原文比对先归一换行
+        status, body = _http(base + "/ontology/openthree.yaml")
+        assert (status, body.replace("\r\n", "\n")) == (200, yaml_text)
+        status, body = _http(base + "/ontology/axioms.ttl")
+        assert (status, body.replace("\r\n", "\n")) == (200, ttl_text)
+        # 固定表之外的路径一律 404 —— 路径不进文件系统（`/ontology/../…` 无处可去）
+        assert _http(base + "/ontology/config.yaml")[0] == 404
+        assert _http(base + "/ontology/../config.yaml")[0] == 404
+        # 卡片里宣告的正是这两个能 GET 到的地址
+        card = json.loads(_http(base + CARD_PATH)[1])
+        params = card["capabilities"]["extensions"][0]["params"]
+        assert params["linkml"] == base + "/ontology/openthree.yaml"
+        assert params["owl"] == base + "/ontology/axioms.ttl"
+    finally:
+        ch.stop()
+        thread.join(5)
+
+
 def test_inbound_label_says_a2a():
     msg = InboundMessage(text="x", channel="a2a", channel_type="a2a", user_name="外部智能体")
     assert "A2A" in msg.label()

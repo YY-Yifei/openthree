@@ -88,6 +88,23 @@ CARD_PATH = "/.well-known/agent-card.json"
 RPC_PATH = "/a2a"
 PROTOCOL_VERSION = "0.3.0"
 USER_AGENT = f"openthree-a2a/{__version__}"
+
+# --- 本体（ontology）：卡片宣告 + 两个只读文档 ------------------------------
+# OACP 的「本体 / Ontology」按钮看的是**卡片里的一个扩展**：`capabilities.extensions[]`
+# 里一条 `{uri, params:{linkml?, owl?}}`，params 是两个可被抓取的 URL。面板按同一套
+# guarded fetcher 抓它们、解析成统一模型（classes / slots / enums）显示。
+# URI 是 OACP 定的协议常量（卡片与面板必须一致），所以写死在这里而不是配置项。
+ONTOLOGY_EXTENSION_URI = (
+    "https://github.com/YY-Yifei/open-agent-control-panel/extensions/ontology/v1")
+# 文档路径前缀。GET 只认下面固定表里的那两个文件名 —— **路径不进文件系统**
+# （否则 `/ontology/../config.yaml` 就是一次任意读）。
+ONTOLOGY_PATH = "/ontology"
+# 格式 → (工作区 `.openthree/ontology/` 里的文件名, Content-Type)。key 就是 OACP
+# 扩展 params 里用的那两个词（`linkml` / `owl`），所以卡片与端点共用这一张表。
+ONTOLOGY_FILES = {
+    "linkml": ("openthree.yaml", "application/yaml; charset=utf-8"),
+    "owl": ("axioms.ttl", "text/turtle; charset=utf-8"),
+}
 # 卡片 description 的兜底。写了格言（`set_identity(name, motto=…)`）就用格言 ——
 # 那是智能体对自己的定义；没写就说内核能干什么。两种都不是空话，卡片上永远
 # 不该出现空 description（registry 与人类面板都靠它认人）。
@@ -554,7 +571,8 @@ def message_text(message: Any) -> str:
 def build_card(*, name: str, url: str, version: str = __version__,
                motto: str = "",
                input_modes: Sequence[str] = (TEXT_INPUT_MODE,),
-               output_modes: Sequence[str] = (TEXT_INPUT_MODE,)) -> Dict[str, Any]:
+               output_modes: Sequence[str] = (TEXT_INPUT_MODE,),
+               ontology: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
     """构造 AgentCard。
 
     两拨人要同时喂饱：ADP 严格校验要 `supportedInterfaces` 非空、`capabilities`
@@ -565,6 +583,11 @@ def build_card(*, name: str, url: str, version: str = __version__,
     `{url, token}` 递过来（内联或 `tasks/pushNotificationConfig/set`），我们也才会
     在任务终态时 POST 整个 Task 过去。不置它却收配置，等于宣告了一个对方看不见的
     能力 —— 而 A2A 里客户端就是照这张卡片决定要不要给地址的。
+
+    `ontology` 是 `{格式: URL}`（`linkml` / `owl`），写进 `capabilities.extensions[]`
+    里那一条 OACP 的 ontology 扩展（见 `ONTOLOGY_EXTENSION_URI` 处的注释）。空 = 不
+    写这条扩展 —— **卡片不撒谎**：声明了面板就会去抓那两个 URL，抓不到就是一行错误
+    而不是一个按钮。所以「有没有本体文档」由调用方按磁盘实况决定。
 
     `protocolVersion` 钉在 `0.3.0`：它决定对方用哪套方法名与 message 形状，
     而我们一律回 0.3 形状。`skills` 只有一条，也是故意的：卡片暴露的是**对外的
@@ -587,6 +610,16 @@ def build_card(*, name: str, url: str, version: str = __version__,
     """
     modes = [m for m in input_modes if m] or [TEXT_INPUT_MODE]
     outs = [m for m in output_modes if m] or [TEXT_INPUT_MODE]
+    capabilities: Dict[str, Any] = {"streaming": False, "pushNotifications": True}
+    params = {fmt: url for fmt, url in (ontology or {}).items() if url}
+    if params:
+        capabilities["extensions"] = [
+            {
+                "uri": ONTOLOGY_EXTENSION_URI,
+                "description": "本体：LinkML YAML（形状）与 OWL Turtle（公理）",
+                "params": params,
+            },
+        ]
     return {
         "name": name or "openthree",
         "description": (motto or "").strip() or DEFAULT_CARD_DESCRIPTION,
@@ -596,7 +629,7 @@ def build_card(*, name: str, url: str, version: str = __version__,
         "supportedInterfaces": [
             {"url": url, "protocolBinding": "JSONRPC", "protocolVersion": PROTOCOL_VERSION},
         ],
-        "capabilities": {"streaming": False, "pushNotifications": True},
+        "capabilities": capabilities,
         "defaultInputModes": modes,
         "defaultOutputModes": outs,
         "skills": [
@@ -971,7 +1004,31 @@ class _Handler(BaseHTTPRequestHandler):
         if path == CARD_PATH:
             self._send_json(200, self.channel.card())
             return
+        if path.startswith(ONTOLOGY_PATH + "/"):
+            self._send_ontology(path)
+            return
         self._send_json(404, {"error": "not found", "path": path})
+
+    def _send_ontology(self, path: str) -> None:
+        """`GET /ontology/<文件名>` —— 本体文档原文。
+
+        只认 `ONTOLOGY_FILES` 里那两个文件名，**路径不进文件系统**：按固定表把
+        文件名反查成工作区本体目录下的那一个文件，所以 `/ontology/../config.yaml`
+        只会落到 404。读不到也是 404（卡片在那种情况下已经不声明它了 —— 声明与
+        提供看同一张表）。
+        """
+        name = path[len(ONTOLOGY_PATH) + 1:]
+        entry = next((pair for pair in ONTOLOGY_FILES.values() if pair[0] == name), None)
+        if entry is None:
+            self._send_json(404, {"error": "not found", "path": path})
+            return
+        filename, content_type = entry
+        try:
+            body = (self.channel.ontology_dir() / filename).read_bytes()
+        except OSError:
+            self._send_json(404, {"error": "not found", "path": path})
+            return
+        self._send_bytes(200, body, content_type)
 
     def do_POST(self) -> None:  # noqa: N802
         path = urlsplit(self.path).path.rstrip("/") or "/"
@@ -1018,13 +1075,16 @@ class _Handler(BaseHTTPRequestHandler):
         # 响应里回显的就是这段 history，于是那个 task 此后的每次 `tasks/get` 都变成
         # 一条断连，重试同一个 taskId 只会反复撞上同一条记录。
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8", "replace")
+        self._send_bytes(status, body, "application/json; charset=utf-8")
+
+    def _send_bytes(self, status: int, body: bytes, content_type: str) -> None:
         if status >= 400:
             # 错误响应**不读**正文（413 更是故意不读：1 MB 以上的请求不能先吞进内存，
             # 400/404 也没必要读）。但 `protocol_version` 是 HTTP/1.1：一条 keep-alive
             # 连接上没被读走的字节会被当成下一个请求的请求行。关连接是最确定的收尾。
             self.close_connection = True
         self.send_response(status)
-        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))   # HTTP/1.1 必须有
         self.end_headers()
         try:
@@ -1456,7 +1516,42 @@ class A2aChannel(Channel):
     def card(self) -> Dict[str, Any]:
         return build_card(name=self.display_name(), motto=self.display_motto(),
                           url=self.card_url, input_modes=self.input_modes(),
-                          output_modes=self.output_modes())
+                          output_modes=self.output_modes(),
+                          ontology=self.ontology_sources())
+
+    def ontology_dir(self) -> Path:
+        """工作区本体目录：`.openthree/ontology/`（与 `Workspace.ontology_dir` 同一个）。"""
+        root = Path(self.workspace_dir) if self.workspace_dir else Path(".openthree")
+        return root / "ontology"
+
+    def ontology_sources(self) -> Dict[str, str]:
+        """卡片要宣告的本体文档：`{格式: URL}`，**只含磁盘上真存在的那几个**。
+
+        每次 `card()` 现读（与名字 / 格言同一条路径）：智能体改了本体文件，下一次
+        面板探测就看到新的卡片；文件被删掉，扩展整条消失 —— 卡片不撒谎，不让面板
+        为两个必然 404 的地址长出一个按钮。
+
+        URL 是**绝对地址**（`card_url` 去掉 `/a2a` 之后 + `/ontology/<文件名>`）：
+        相对地址会按 registry 存的地址解析，而那个地址是卡片端点（`…/.well-known/
+        agent-card.json`），`urljoin` 会拼出 `…/.well-known/ontology/…` 这种不存在的
+        路径。还没 bind（`card_url` 为空）时宁可什么都不宣告。
+        """
+        base = self.card_url or ""
+        if base.endswith(RPC_PATH):
+            base = base[:-len(RPC_PATH)]
+        base = base.rstrip("/")
+        if not base:
+            return {}
+        directory = self.ontology_dir()
+        sources: Dict[str, str] = {}
+        for fmt, (filename, _ctype) in ONTOLOGY_FILES.items():
+            try:
+                if not (directory / filename).is_file():
+                    continue
+            except OSError:
+                continue
+            sources[fmt] = f"{base}{ONTOLOGY_PATH}/{filename}"
+        return sources
 
     def attach_wander(self, loop: Any) -> None:
         """挂上闲时线程（只由 `-d` 的启动路径调用）。

@@ -960,6 +960,30 @@ push-notification 流程，不是我们发明的约定。
 **注册过 ≠ 可信**：卡片不做签名，registry 里没有任何东西能证明「这个 openthree 是
 我的」，能依赖的只有「那个地址是我自己填的」。
 
+#### 本体：面板上能直接看你的形状
+
+`.openthree/ontology/` 里的两份文档（`openthree.yaml` 形状 / `axioms.ttl` 公理）可以
+被 OACP 面板直接看见。走的是**卡片里的一个扩展**，不是我们发明的接口：
+
+```json
+"capabilities": {"extensions": [{
+  "uri": "https://github.com/YY-Yifei/open-agent-control-panel/extensions/ontology/v1",
+  "params": {"linkml": "http://127.0.0.1:9000/ontology/openthree.yaml",
+             "owl":    "http://127.0.0.1:9000/ontology/axioms.ttl"}}]}
+```
+
+- 两个地址由 A2A 服务端自己提供（`GET /ontology/openthree.yaml` /
+  `/ontology/axioms.ttl`）：**路径不进文件系统** —— 按固定表把文件名反查成工作区
+  `.openthree/ontology/` 下的那一个文件，其余一律 404。
+- 地址是**绝对**的（`卡片 url` 去掉 `/a2a` 之后拼上路径）：registry 存的是卡片端点
+  （`…/.well-known/agent-card.json`），相对地址会被 `urljoin` 拼到 `…/.well-known/`
+  底下，那是不存在的路径。
+- **卡片不撒谎**：文件不存在就不写这条扩展（只有 YAML 就只宣告 `linkml`）。每次抓
+  卡片都现读磁盘 —— 改本体、删本体，下一次探测（registry 的 `cardHash`）就看得到。
+- 面板按需抓、按格式解析（LinkML YAML 与 OWL Turtle 归一到同一个 classes / slots /
+  enums 模型）并缓存；解析不了也是一行带原因的来源，不是白页。
+
+
 ### 配置长什么样
 
 `.openthree/channels.yaml` 一份文件放**多个**频道：
