@@ -190,7 +190,8 @@ def test_runtime_block_equals_what_is_actually_sent(ws, registry, monkeypatch):
     system = build_system_block(ws, registry, model="m")
     context = build_context_block(ws)
     situation = build_situation_block(iteration=1, max_iterations=200,
-                                      last_action="", **kw)
+                                      last_action="", ontology=ws.ontology_digest(),
+                                      **kw)
 
     # 发送路径：system **就是** `build_system_block`（一 + 内核常量 + 附随提示词）。
     # 断言整个 system 而不是 `endswith(static)`：后者在附随提示词非空时会漏检

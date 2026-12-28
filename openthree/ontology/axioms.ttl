@@ -1,0 +1,30 @@
+# .openthree/ontology/axioms.ttl —— 公理层（与 openthree.yaml 并列的第二份真源）
+#
+# 写什么：LinkML 表达不了的那些 —— 互斥（owl:disjointWith）、等价类（owl:equivalentClass）、
+#         属性链（owl:propertyChainAxiom）。
+# 不写什么：openthree.yaml 已经能表达的（is_a / 基数 / 枚举）不许在这里再写一遍 ——
+#         一条公理只写一处。
+# 怎么用：只在复核时推理（owlready2 + HermiT，子进程）；写路径永不用 OWL ——
+#         开放世界判不了「这个 JSON 合不合理」。推理结论只进报告，不回流。
+
+@prefix o3: <https://openthree.dev/ontology/openthree/> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+# ── 互斥 · 一份 .openthree/ 文档只可能是其中一种 ────────────────────────
+# Identity / Limits / ContextPolicy / MemoryEntry 是四份各自独立的状态文档；
+# WanderConfig 是 limits.json 里嵌着的子对象。五类两两互斥。
+o3:Identity owl:disjointWith o3:Limits, o3:ContextPolicy, o3:MemoryEntry, o3:WanderConfig .
+o3:Limits owl:disjointWith o3:ContextPolicy, o3:MemoryEntry, o3:WanderConfig .
+o3:ContextPolicy owl:disjointWith o3:MemoryEntry, o3:WanderConfig .
+o3:MemoryEntry owl:disjointWith o3:WanderConfig .
+
+# ── 等价类 · 「自我演化对象」= 我自己写下的那四份文档之一 ───────────────
+# WanderConfig 不算：它是 limits.json 内的子对象，不是独立文档。
+o3:SelfEvolutionObject a owl:Class ;
+    rdfs:label "自我演化对象" ;
+    owl:equivalentClass [
+        a owl:Class ;
+        owl:unionOf ( o3:Identity o3:Limits o3:ContextPolicy o3:MemoryEntry )
+    ] .

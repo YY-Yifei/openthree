@@ -1,0 +1,414 @@
+{
+    "$defs": {
+        "Event": {
+            "additionalProperties": false,
+            "description": "\u4e00\u6761\u4e8b\u4ef6\uff08jsonl \u5f0f\u843d\u76d8\u7684\u5355\u884c\uff09",
+            "properties": {
+                "data": {
+                    "$ref": "#/$defs/EventData"
+                },
+                "elapsed_ms": {
+                    "type": [
+                        "number",
+                        "null"
+                    ]
+                },
+                "kind": {
+                    "$ref": "#/$defs/EventKind"
+                },
+                "seq": {
+                    "type": "integer"
+                },
+                "session": {
+                    "type": "string"
+                },
+                "step": {
+                    "type": "integer"
+                },
+                "summary": {
+                    "type": "string"
+                },
+                "ts": {
+                    "type": "string"
+                }
+            },
+            "required": [
+                "seq",
+                "session",
+                "ts",
+                "step",
+                "kind",
+                "summary",
+                "data"
+            ],
+            "title": "Event",
+            "type": "object"
+        },
+        "EventData": {
+            "additionalProperties": true,
+            "description": "\u4e8b\u4ef6\u8f7d\u8377 \u2014\u2014 \u5f62\u72b6\u968f kind \u53d8\u5316\uff1b\u672c\u7248\u6309 linkml:Any \u6295\u5f71\uff08JSON \u5bf9\u8c61 / \u6807\u91cf\uff0c\u4e0d\u542b array\uff09",
+            "title": "EventData",
+            "type": [
+                "null",
+                "boolean",
+                "object",
+                "number",
+                "string"
+            ]
+        },
+        "EventKind": {
+            "description": "\u4e8b\u4ef6\u7c7b\u522b",
+            "enum": [
+                "llm",
+                "note",
+                "tool",
+                "evolution",
+                "finish",
+                "system",
+                "error"
+            ],
+            "title": "EventKind",
+            "type": "string"
+        },
+        "KindCounts": {
+            "additionalProperties": false,
+            "description": "\u6309\u4e8b\u4ef6 kind \u7684\u8ba1\u6570\uff08\u952e\u96c6\u5408 = EventKind \u7684\u53d6\u503c\uff09",
+            "properties": {
+                "error": {
+                    "type": [
+                        "integer",
+                        "null"
+                    ]
+                },
+                "evolution": {
+                    "type": [
+                        "integer",
+                        "null"
+                    ]
+                },
+                "finish": {
+                    "type": [
+                        "integer",
+                        "null"
+                    ]
+                },
+                "llm": {
+                    "type": [
+                        "integer",
+                        "null"
+                    ]
+                },
+                "note": {
+                    "type": [
+                        "integer",
+                        "null"
+                    ]
+                },
+                "system": {
+                    "type": [
+                        "integer",
+                        "null"
+                    ]
+                },
+                "tool": {
+                    "type": [
+                        "integer",
+                        "null"
+                    ]
+                }
+            },
+            "title": "KindCounts",
+            "type": "object"
+        },
+        "SessionRecord": {
+            "additionalProperties": false,
+            "anyOf": [
+                {
+                    "properties": {
+                        "status": {
+                            "const": "running"
+                        }
+                    }
+                },
+                {
+                    "properties": {
+                        "answer": {
+                            "anyOf": [
+                                {
+                                    "type": "string"
+                                }
+                            ]
+                        },
+                        "ended_at": {
+                            "anyOf": [
+                                {
+                                    "type": "string"
+                                }
+                            ]
+                        },
+                        "status": {
+                            "not": {
+                                "anyOf": [
+                                    {
+                                        "const": "running"
+                                    }
+                                ]
+                            }
+                        }
+                    },
+                    "required": [
+                        "ended_at",
+                        "answer"
+                    ]
+                }
+            ],
+            "description": "\u4e00\u573a\u4f1a\u8bdd\uff08session-*.json \u7684\u6839\u5bf9\u8c61\uff09",
+            "properties": {
+                "answer": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "ended_at": {
+                    "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?$",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "events": {
+                    "items": {
+                        "$ref": "#/$defs/Event"
+                    },
+                    "type": "array"
+                },
+                "model": {
+                    "type": "string"
+                },
+                "session_id": {
+                    "pattern": "^session-[0-9]{8}-[0-9]{6}-[0-9]+-[0-9]+$",
+                    "type": "string"
+                },
+                "started_at": {
+                    "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?$",
+                    "type": "string"
+                },
+                "stats": {
+                    "$ref": "#/$defs/SessionStats"
+                },
+                "status": {
+                    "$ref": "#/$defs/SessionStatus"
+                },
+                "steps": {
+                    "items": {
+                        "$ref": "#/$defs/Step"
+                    },
+                    "type": "array"
+                },
+                "user_input": {
+                    "type": "string"
+                }
+            },
+            "required": [
+                "session_id",
+                "model",
+                "status",
+                "started_at",
+                "user_input",
+                "stats",
+                "steps",
+                "events"
+            ],
+            "title": "SessionRecord",
+            "type": "object"
+        },
+        "SessionStats": {
+            "additionalProperties": false,
+            "description": "\u7edf\u8ba1\u5757\uff08\u8bb0\u5f55\u91cc\u7b97\u597d\u7684\u8ba1\u6570\uff0c\u4f9b\u62a5\u544a\u4e0e\u5ba1\u8ba1\u8bfb\uff09",
+            "properties": {
+                "by_kind": {
+                    "$ref": "#/$defs/KindCounts"
+                },
+                "events": {
+                    "type": "integer"
+                },
+                "evolutions": {
+                    "type": "integer"
+                },
+                "llm_calls": {
+                    "type": "integer"
+                },
+                "llm_time_ms": {
+                    "type": "number"
+                },
+                "steps": {
+                    "type": "integer"
+                },
+                "tool_calls": {
+                    "type": "integer"
+                },
+                "tool_time_ms": {
+                    "type": "number"
+                }
+            },
+            "required": [
+                "events",
+                "steps",
+                "by_kind",
+                "tool_calls",
+                "llm_calls",
+                "evolutions",
+                "tool_time_ms",
+                "llm_time_ms"
+            ],
+            "title": "SessionStats",
+            "type": "object"
+        },
+        "SessionStatus": {
+            "description": "\u4e00\u573a\u4f1a\u8bdd\u600e\u4e48\u7ed3\u675f\u7684",
+            "enum": [
+                "done",
+                "unfinished",
+                "interrupted",
+                "running",
+                "wander",
+                "error",
+                "canceled"
+            ],
+            "title": "SessionStatus",
+            "type": "string"
+        },
+        "Step": {
+            "additionalProperties": false,
+            "description": "\u4e00\u4e2a ReAct \u6b65",
+            "properties": {
+                "events": {
+                    "items": {
+                        "$ref": "#/$defs/Event"
+                    },
+                    "type": "array"
+                },
+                "started_ts": {
+                    "type": "string"
+                },
+                "step": {
+                    "type": "integer"
+                }
+            },
+            "required": [
+                "step",
+                "started_ts",
+                "events"
+            ],
+            "title": "Step",
+            "type": "object"
+        }
+    },
+    "$id": "https://openthree.dev/ontology/o3-session",
+    "$schema": "https://json-schema.org/draft/2019-09/schema",
+    "additionalProperties": false,
+    "anyOf": [
+        {
+            "properties": {
+                "status": {
+                    "const": "running"
+                }
+            }
+        },
+        {
+            "properties": {
+                "answer": {
+                    "anyOf": [
+                        {
+                            "type": "string"
+                        }
+                    ]
+                },
+                "ended_at": {
+                    "anyOf": [
+                        {
+                            "type": "string"
+                        }
+                    ]
+                },
+                "status": {
+                    "not": {
+                        "anyOf": [
+                            {
+                                "const": "running"
+                            }
+                        ]
+                    }
+                }
+            },
+            "required": [
+                "ended_at",
+                "answer"
+            ]
+        }
+    ],
+    "description": "\u4e00\u573a\u4f1a\u8bdd\uff08session-*.json \u7684\u6839\u5bf9\u8c61\uff09",
+    "metamodel_version": "1.12.0",
+    "properties": {
+        "answer": {
+            "type": [
+                "string",
+                "null"
+            ]
+        },
+        "ended_at": {
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?$",
+            "type": [
+                "string",
+                "null"
+            ]
+        },
+        "events": {
+            "items": {
+                "$ref": "#/$defs/Event"
+            },
+            "type": "array"
+        },
+        "model": {
+            "type": "string"
+        },
+        "session_id": {
+            "pattern": "^session-[0-9]{8}-[0-9]{6}-[0-9]+-[0-9]+$",
+            "type": "string"
+        },
+        "started_at": {
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?$",
+            "type": "string"
+        },
+        "stats": {
+            "$ref": "#/$defs/SessionStats"
+        },
+        "status": {
+            "$ref": "#/$defs/SessionStatus"
+        },
+        "steps": {
+            "items": {
+                "$ref": "#/$defs/Step"
+            },
+            "type": "array"
+        },
+        "user_input": {
+            "type": "string"
+        }
+    },
+    "required": [
+        "session_id",
+        "model",
+        "status",
+        "started_at",
+        "user_input",
+        "stats",
+        "steps",
+        "events"
+    ],
+    "title": "o3-session",
+    "type": "object",
+    "version": null
+}
+

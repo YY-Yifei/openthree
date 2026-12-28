@@ -30,6 +30,9 @@
         memory/                 # 模型自省产生的长期记忆（可选）
             memory.jsonl        #   append-only：一行一条 {ts, content, tags}
                                 #   写入用 remember，读回用 read_memory / recall_memory
+        ontology/               # 本体：「形状」的唯一真源（模型可自改，与提示词同级）
+            openthree.yaml      #   形状（LinkML）：字段 / 枚举 / 必填；投影出 JSON Schema 供闭合校验
+            axioms.ttl          #   公理（LinkML 表达不了的：互斥 / 等价类 / 属性链），只在复核时推理
         three-report.html       # 可观测：一页看全智能体工作
 """
 from __future__ import annotations
@@ -133,6 +136,18 @@ _SYSTEM_PROMPT_SEED = """\
   就调 `max_rounds`。输出被 max_tokens 截断时也可以自己调大，而不必等谁来改配置文件。
 - **绕不过的一层**：启动参数显式锁定的旋钮、或环境变量 `OPENTHREE_LIMITS_LOCK` 冻结时，
   你改不动——那正是「人类把这道边界收回去了」的信号。
+
+# 本体：形状写哪儿
+
+`.openthree/ontology/` 是「形状」的唯一真源。要往 `.openthree/` 落一个新字段或新文件 →
+先在那里登记形状，再改代码：
+
+- **形状**（字段、枚举、必填、跨字段条件）只写进 `openthree.yaml`（LinkML）——
+  它投影出的 JSON Schema 是闭合校验的依据；
+- **公理**（LinkML 表达不了的：互斥、等价类、属性链）只写进 `axioms.ttl`，
+  只在复核时推理 —— 写路径永不用 OWL，推理结论只进报告、不回流。
+
+处境里每步有一行 `本体：openthree@<sha8>`：变了没有看它，内容用 `read_file` 读。
 
 # 长任务：把计划交给自己
 
@@ -281,6 +296,163 @@ _IDENTITY_SEED = """\
   "updated_at": null,
   "renames": 0
 }
+"""
+
+# 本体：`.openthree/ontology/openthree.yaml` 的种子 —— **形状**（字段 / 枚举 / 必填）。
+# 与 system-prompts.md 同一条路：真源在工作区（模型可自改），包内这份只是「缺文件时铺的」。
+# 种子登记的是每个工作区本来就有的四份状态文档的形状（identity.json / limits.json /
+# context.json / memory.jsonl 的条目）—— 一个类一份，模型照着它把新形状一条条登记进来。
+# 库（linkml / jsonschema / owlready2）默认就在依赖里 —— 怎么投、怎么校验由模型自己决定，
+# 内核不替它规定。
+_ONTOLOGY_SEED = """\
+id: https://openthree.dev/ontology/openthree
+name: openthree
+title: O3 workspace ontology
+description: >-
+  .openthree/ 里「形状」的唯一真源：字段、枚举、必填写在这里。
+  它投影出的 JSON Schema 是闭合校验的依据。
+  LinkML 表达不了的公理（互斥、等价类、属性链）写进同目录的 axioms.ttl，
+  只在复核时推理 —— 写路径永不用 OWL，推理结论只进报告、不回流。
+  要往 .openthree/ 落一个新字段或新文件：先在这里登记形状，再改代码。
+license: MIT
+prefixes:
+  linkml: https://w3id.org/linkml/
+  o3: https://openthree.dev/ontology/openthree/
+default_prefix: o3
+default_range: string
+imports:
+  - linkml:types
+
+classes:
+  Identity:
+    # tree_root 标记「这份文档的根」—— 投影直接从它长出，不套 $defs 那一层。
+    # 其余类落在 $defs/<Class>：按类名校验各自的文档（见 projections/ 的用法）。
+    tree_root: true
+    description: .openthree/identity.json —— 智能体给自己起的名字与格言
+    slots:
+      - name
+      - motto
+      - born_at
+      - updated_at
+      - renames
+
+  Limits:
+    description: .openthree/limits.json —— 运行边界（null = 交给内核默认）
+    slots:
+      - max_iterations
+      - max_tokens
+      - tool_result_limit
+      - temperature
+      - max_rounds
+      - wander
+
+  WanderConfig:
+    description: limits.json 的 wander 子对象 —— 闲时自主动的开关与时刻表（wander.py 读）
+    slots:
+      - enabled
+      - at
+
+  ContextPolicy:
+    description: .openthree/context.json —— 上下文策略（预算 / 是否自动折叠）
+    slots:
+      - budget_chars
+      - auto_fold
+
+  MemoryEntry:
+    description: .openthree/memory/memory.jsonl 的一行 —— 长期记忆条目
+    slots:
+      - ts
+      - content
+      - tags
+
+slots:
+  name:
+    range: string
+  motto:
+    range: string
+  born_at:
+    range: string
+    pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}$"
+  updated_at:
+    range: string
+    pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}$"
+  renames:
+    range: integer
+    required: true
+
+  max_iterations:
+    range: integer
+  max_tokens:
+    range: integer
+  tool_result_limit:
+    range: integer
+  temperature:
+    range: float
+  max_rounds:
+    range: integer
+  wander:
+    any_of:
+      - range: boolean          # {"wander": false} 简写也认
+      - range: WanderConfig
+
+  enabled:
+    range: boolean
+  at:
+    range: string
+    multivalued: true
+
+  budget_chars:
+    range: integer
+  auto_fold:
+    range: boolean
+
+  ts:
+    range: string
+    required: true
+    pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}$"
+  content:
+    range: string
+    required: true
+  tags:
+    range: string
+    multivalued: true
+"""
+
+# 本体：`.openthree/ontology/axioms.ttl` 的种子 —— **公理**（LinkML 表达不了的那些）。
+# 注释里写清「写什么 / 不写什么 / 怎么用」；种子自己带两条真公理当范例：
+# 五类两两互斥（Identity / Limits / ContextPolicy / MemoryEntry / WanderConfig）与
+# 「自我演化对象」的等价类（owl:unionOf 那四份文档）。空 TTL 也合法。
+_AXIOMS_SEED = """\
+# .openthree/ontology/axioms.ttl —— 公理层（与 openthree.yaml 并列的第二份真源）
+#
+# 写什么：LinkML 表达不了的那些 —— 互斥（owl:disjointWith）、等价类（owl:equivalentClass）、
+#         属性链（owl:propertyChainAxiom）。
+# 不写什么：openthree.yaml 已经能表达的（is_a / 基数 / 枚举）不许在这里再写一遍 ——
+#         一条公理只写一处。
+# 怎么用：只在复核时推理（owlready2 + HermiT，子进程）；写路径永不用 OWL ——
+#         开放世界判不了「这个 JSON 合不合理」。推理结论只进报告，不回流。
+
+@prefix o3: <https://openthree.dev/ontology/openthree/> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+# ── 互斥 · 一份 .openthree/ 文档只可能是其中一种 ────────────────────────
+# Identity / Limits / ContextPolicy / MemoryEntry 是四份各自独立的状态文档；
+# WanderConfig 是 limits.json 里嵌着的子对象。五类两两互斥。
+o3:Identity owl:disjointWith o3:Limits, o3:ContextPolicy, o3:MemoryEntry, o3:WanderConfig .
+o3:Limits owl:disjointWith o3:ContextPolicy, o3:MemoryEntry, o3:WanderConfig .
+o3:ContextPolicy owl:disjointWith o3:MemoryEntry, o3:WanderConfig .
+o3:MemoryEntry owl:disjointWith o3:WanderConfig .
+
+# ── 等价类 · 「自我演化对象」= 我自己写下的那四份文档之一 ───────────────
+# WanderConfig 不算：它是 limits.json 内的子对象，不是独立文档。
+o3:SelfEvolutionObject a owl:Class ;
+    rdfs:label "自我演化对象" ;
+    owl:equivalentClass [
+        a owl:Class ;
+        owl:unionOf ( o3:Identity o3:Limits o3:ContextPolicy o3:MemoryEntry )
+    ] .
 """
 
 
@@ -617,6 +789,50 @@ class Workspace:
         return self.dir / "identity.json"
 
     @property
+    def ontology_dir(self) -> Path:
+        """本体：`.openthree/ontology/` —— 「形状」的唯一真源（模型可自改）。
+
+        目录里放两样：`openthree.yaml`（形状，LinkML）与 `axioms.ttl`（公理）。
+        与提示词同级：能改、能看自己改过什么、内核不替我判对错。
+        """
+        return self.dir / "ontology"
+
+    def ontology_digest(self) -> str:
+        """本体的一行读数：`openthree@<sha8>`；没有本体文件时返回「（未铺开）」。
+
+        **只 stat + hash，不解析 YAML** —— 它回答的是「本体变了没有」，
+        不是「本体里写了什么」。要看内容用 `read_file` 读
+        `.openthree/ontology/openthree.yaml` / `axioms.ttl`。
+
+        hash 覆盖目录下直接放着的本体文件（`.yaml` / `.yml` / `.ttl`），按文件名排序：
+        改一个字、添一个文件都会让它变 —— 这就是「每步重读、改一下下一步生效」
+        在处境里的可见形式。
+        """
+        try:
+            files = sorted(p for p in self.ontology_dir.iterdir()
+                           if p.is_file()
+                           and p.suffix.lower() in {".yaml", ".yml", ".ttl"})
+        except OSError:  # 目录不存在 / 读不了 = 还没铺开
+            files = []
+        if not files:
+            return "（未铺开）"
+        h = hashlib.sha256()
+        hashed = 0
+        for p in files:
+            try:
+                blob = p.read_bytes()
+            except OSError:  # 单个文件读不了 → 跳过它，但别假装「本体为空」
+                continue
+            h.update(os.fsencode(p.name))
+            h.update(b"\0")
+            h.update(blob)
+            h.update(b"\0")
+            hashed += 1
+        if not hashed:
+            return "（读不了）"
+        return f"openthree@{h.hexdigest()[:8]}"
+
+    @property
     def versions_dir(self) -> Path:
         """系统提示词的历史版本——「自省」的前提是「可后悔」。
 
@@ -687,11 +903,16 @@ class Workspace:
             WorkspaceEntry("logs/sessions", "dir"),
             WorkspaceEntry("logs/events", "dir"),
             WorkspaceEntry("memory", "dir"),
+            WorkspaceEntry("ontology", "dir"),
             # --- 结构型种子（登记 hash：可判「原样未动」与「已被改过」） ---
             WorkspaceEntry("prompts/system-prompts.md", "seed", seed="system_prompt",
                            note="一：系统提示词"),
             WorkspaceEntry("README.md", "seed", seed="readme",
                            note="工作区路径对照表"),
+            WorkspaceEntry("ontology/openthree.yaml", "seed", seed="ontology",
+                           note="本体：形状（LinkML 真源）"),
+            WorkspaceEntry("ontology/axioms.ttl", "seed", seed="axioms",
+                           note="本体：公理（LinkML 表达不了的）"),
             # --- 状态型种子（只判在不在，永不对齐内容） ---
             WorkspaceEntry("prompts/user-prompts.md", "state", seed="user_prompt",
                            note="当前任务的渲染层"),
@@ -716,7 +937,7 @@ class Workspace:
 
         Args:
             kind: `system_prompt` / `user_prompt` / `current_task` / `plan` /
-                  `context` / `limits` / `identity` / `readme`
+                  `context` / `limits` / `identity` / `ontology` / `axioms` / `readme`
 
         Returns:
             种子全文；未知名字返回空串。
@@ -731,6 +952,8 @@ class Workspace:
             "context": _CONTEXT_SEED,
             "limits": _LIMITS_SEED,
             "identity": _IDENTITY_SEED,
+            "ontology": _ONTOLOGY_SEED,
+            "axioms": _AXIOMS_SEED,
         }.get(kind, "")
 
     # ---------- 版本戳 ----------
@@ -827,6 +1050,8 @@ class Workspace:
             "| `context.json` | 上下文策略：预算 / 是否自动折叠；`context_budget` 写、`context_usage` 读 |\n"
             "| `limits.json` | 运行边界：每轮步数 / 最多轮数 / 生成长度 / 工具结果宽度；`set_limits` 写、`limits_usage` 读 |\n"
             "| `identity.json` | 身份：智能体自己起的名字 / 格言；`set_identity` 写、`whoami` 读 |\n"
+            "| `ontology/openthree.yaml` | 本体：形状（LinkML 真源 —— 字段 / 枚举 / 必填；投影出的 JSON Schema 是闭合校验的依据） |\n"
+            "| `ontology/axioms.ttl` | 本体：公理（LinkML 表达不了的：互斥 / 等价类 / 属性链），只在复核时推理 |\n"
             "| `workspace.json` | 工作区版本戳：铺它的内核版本、结构 schema、结构型种子的 hash |\n"
             "| `prompts/history/transcript.jsonl` | 对话档案：用户的完整原始输入（只增不改，`--resume` 可续读） |\n"
             "| `prompts/history/system-*.md` | 系统提示词的历史版本（`read_prompt_version` 回看、`restore_system_prompt` 回退） |\n"

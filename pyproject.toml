@@ -35,6 +35,12 @@ dependencies = [
     "PyYAML>=6.0",
     # 模型返回非法 JSON 参数时用于修复；生产环境也需要，故列入主依赖
     "json_repair>=0.30",
+    # 本体演化是 O3 的基础性功能（与提示词演化同级）：
+    # linkml 是 schema 真源（投影出闭合世界 JSON Schema 与 OWL），
+    # jsonschema 是写路径/审计时的闭合校验器，owlready2 是 DL 档的加载器。
+    "linkml~=1.12.0",
+    "jsonschema>=4.0",
+    "owlready2>=0.51",
 ]
 
 [project.urls]
@@ -50,6 +56,11 @@ openthree = "openthree.cli:main"
 
 [tool.setuptools.packages.find]
 include = ["openthree*"]
+# 本体（LinkML 真源 + 可重算投影）随包分发：装好就能校验，不必先跑生成器。
+# 包的发现走 setuptools 的 namespace 规则（openthree/ontology/ 没有 __init__.py），
+# package-data 只负责把 yaml / 投影 json 收进分布物。
+[tool.setuptools.package-data]
+"openthree.ontology" = ["*.yaml", "*.ttl", "projections/*.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

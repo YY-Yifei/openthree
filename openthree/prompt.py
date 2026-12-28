@@ -147,6 +147,7 @@ SITUATION_TEMPLATE = """\
 - 这是第 {round_index} 轮（本场最多 {max_rounds} 轮{next_hint}），本轮第 {iteration} 步（上限 {max_iterations}）
 - 上下文：{context}（`context_usage` 看细节 / `context_budget` 调预算）
 - 运行边界：{limits}（`limits_usage` 看细节 / `set_limits` 调）
+- 本体：{ontology}（`.openthree/ontology/`：形状在 `openthree.yaml`，公理在 `axioms.ttl`；`read_file` 读）
 
 # 你上次的行动
 
@@ -303,8 +304,13 @@ def build_situation_block(*, iteration: int, max_iterations: int,
                           last_action: str = "", fold_range: str = "",
                           context_stats: Optional[Dict[str, Any]] = None,
                           limits_stats: Optional[Dict[str, Any]] = None,
-                          round_stats: Optional[Dict[str, Any]] = None) -> str:
-    """组装「每步都变」的那一段 —— 它排在最后发出，不写回 history。"""
+                          round_stats: Optional[Dict[str, Any]] = None,
+                          ontology: str = "") -> str:
+    """组装「每步都变」的那一段 —— 它排在最后发出，不写回 history。
+
+    `ontology` 是本体的一行读数（`ws.ontology_digest()`：只 stat + hash，不解析 YAML）；
+    留空 = 还没铺开。
+    """
     stats = round_stats or {}
     return SITUATION_TEMPLATE.format(
         now=datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
@@ -315,6 +321,7 @@ def build_situation_block(*, iteration: int, max_iterations: int,
         next_hint=_next_round_hint(stats),
         context=_context_line(context_stats, fold_range),
         limits=_limits_line(limits_stats, max_iterations),
+        ontology=ontology or "（未铺开）",
         last_action=last_action or "（这是第一步）",
     )
 
@@ -345,7 +352,8 @@ def build_runtime_block(ws: Workspace, reg: Registry, *, model: str, iteration: 
                                       last_action=last_action, fold_range=fold_range,
                                       context_stats=context_stats,
                                       limits_stats=limits_stats,
-                                      round_stats=round_stats)
+                                      round_stats=round_stats,
+                                      ontology=ws.ontology_digest())
     return f"{system}\n\n{context}\n\n{situation}"
 
 
@@ -539,7 +547,8 @@ def build_messages(ws: Workspace, reg: Registry, history: List[Dict[str, Any]], 
                                       max_iterations=max_iterations,
                                       last_action=last_action, fold_range=fold_range,
                                       context_stats=context_stats,
-                                      limits_stats=limits_stats, round_stats=round_stats)
+                                      limits_stats=limits_stats, round_stats=round_stats,
+                                      ontology=ws.ontology_digest())
     messages: List[Dict[str, Any]] = [{"role": "system", "content": system}]
     messages.extend(history)
     messages.append({"role": "user", "content": context})

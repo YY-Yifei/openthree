@@ -1,0 +1,111 @@
+id: https://openthree.dev/ontology/openthree
+name: openthree
+title: O3 workspace ontology
+description: >-
+  .openthree/ 里「形状」的唯一真源：字段、枚举、必填写在这里。
+  它投影出的 JSON Schema 是闭合校验的依据。
+  LinkML 表达不了的公理（互斥、等价类、属性链）写进同目录的 axioms.ttl，
+  只在复核时推理 —— 写路径永不用 OWL，推理结论只进报告、不回流。
+  要往 .openthree/ 落一个新字段或新文件：先在这里登记形状，再改代码。
+license: MIT
+prefixes:
+  linkml: https://w3id.org/linkml/
+  o3: https://openthree.dev/ontology/openthree/
+default_prefix: o3
+default_range: string
+imports:
+  - linkml:types
+
+classes:
+  Identity:
+    # tree_root 标记「这份文档的根」—— 投影直接从它长出，不套 $defs 那一层。
+    # 其余类落在 $defs/<Class>：按类名校验各自的文档（见 projections/ 的用法）。
+    tree_root: true
+    description: .openthree/identity.json —— 智能体给自己起的名字与格言
+    slots:
+      - name
+      - motto
+      - born_at
+      - updated_at
+      - renames
+
+  Limits:
+    description: .openthree/limits.json —— 运行边界（null = 交给内核默认）
+    slots:
+      - max_iterations
+      - max_tokens
+      - tool_result_limit
+      - temperature
+      - max_rounds
+      - wander
+
+  WanderConfig:
+    description: limits.json 的 wander 子对象 —— 闲时自主动的开关与时刻表（wander.py 读）
+    slots:
+      - enabled
+      - at
+
+  ContextPolicy:
+    description: .openthree/context.json —— 上下文策略（预算 / 是否自动折叠）
+    slots:
+      - budget_chars
+      - auto_fold
+
+  MemoryEntry:
+    description: .openthree/memory/memory.jsonl 的一行 —— 长期记忆条目
+    slots:
+      - ts
+      - content
+      - tags
+
+slots:
+  name:
+    range: string
+  motto:
+    range: string
+  born_at:
+    range: string
+    pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}$"
+  updated_at:
+    range: string
+    pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}$"
+  renames:
+    range: integer
+    required: true
+
+  max_iterations:
+    range: integer
+  max_tokens:
+    range: integer
+  tool_result_limit:
+    range: integer
+  temperature:
+    range: float
+  max_rounds:
+    range: integer
+  wander:
+    any_of:
+      - range: boolean          # {"wander": false} 简写也认
+      - range: WanderConfig
+
+  enabled:
+    range: boolean
+  at:
+    range: string
+    multivalued: true
+
+  budget_chars:
+    range: integer
+  auto_fold:
+    range: boolean
+
+  ts:
+    range: string
+    required: true
+    pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}$"
+  content:
+    range: string
+    required: true
+  tags:
+    range: string
+    multivalued: true
