@@ -1282,3 +1282,47 @@ C12 那串 JCS 字节本身（验签方 `community/jws.py:79` → `keys.py:175` 
 证据是「拿一条已被接受的样本，把候选字节逐个验一遍」，别读散文，读密码学。
 
 **升级提示**：无 CLI / 配置变更。0.14.0 的 `community_publish` 从未成功过，升级即修复。
+
+
+### 0.15.0 实跑记录（2026-12-28）
+
+本版内容：**本体演化成为 O3 的基础性功能** —— `.openthree/ontology/` 是「形状」的唯一真源
+（`openthree.yaml` 形状 + `axioms.ttl` 公理），由 `Workspace.init()` 铺进新工作区；
+处境里每步一行 `本体：openthree@<sha8>`（`Workspace.ontology_digest()` 只 stat + hash，
+不解析 YAML）；包内自带 LinkML 真源与投影（`o3-session.yaml` → `projections/o3-session.schema.json`、
+`openthree.yaml` → `projections/openthree.schema.json`），装好即可做闭合校验。
+新增依赖：`linkml~=1.12.0`、`jsonschema>=4.0`、`owlready2>=0.51`。
+
+验收（仓库根实跑）：
+
+- 两处版本号均为 `0.15.0` ✓
+- 全量 pytest → **998 passed / 0 failed**（207.52s）✓
+- `python -m build` → wheel **452,178 B** / sdist **1,065,709 B**（先清空 `dist/` 与 `openthree.egg-info`）✓
+- `python -m twine check` → **两个 PASSED** ✓
+- sdist **145 文件**：越界路径 0、未跟踪 0；放行形似串 3 处并逐条列出（`docs/RELEASING.md`
+  与 `tests/test_decide.py` 的占位符、`tests/test_decide.py` 的构造样例）✓
+- `twine upload --non-interactive --disable-progress-bar` 一次成功 →
+  <https://pypi.org/project/openthree/0.15.0/> ✓
+- **双向核验**：`/pypi/openthree/0.15.0/json` 两个文件的 `size` 与 `digests.sha256`
+  与本地 `dist/` **全串一致**（wheel `46f133bf…` / sdist `bb36d8ec…`）✓
+- **安装版验收**：干净 venv（`.openthree/tmp/pubvenv150`）从 `https://pypi.org/simple/` 装 `0.15.0`，
+  在仓库之外的中性 cwd 跑 8 项探针全 PASS：`__version__` 为 `0.15.0`、`__file__` 在 site-packages、
+  包内 ontology 5 文件齐（`openthree.yaml` / `o3-session.yaml` / `axioms.ttl` / 两份投影 json）、
+  `python -m openthree --version` → `openthree 0.15.0`、`--inspect` exit=0、新工作区
+  `ontology_digest()` = `openthree@d641a608`、处境行带 `- 本体：openthree@…`、
+  `jsonschema` 闭合校验抓住未声明字段 ✓
+
+**踩坑（下次别重踩）**：
+
+- **twine 在 SYSTEM 下找不到 `~/.pypirc`**：`NonInteractive: Credential not found for API token.`
+  —— SYSTEM 的 `~` 是 `C:\Windows\system32\config\systemprofile`，凭据在 `C:\Users\95875\.pypirc`。
+  `set "USERPROFILE=C:\Users\95875"` 后一次成功（只影响该条命令的环境）。
+- **装 0.15.0 的依赖扯下了 ~100 个包**（linkml 的传递树带了 sphinx / sqlalchemy / pydantic…），
+  且 `owlready2 0.51` 在 PyPI 只有 sdist（27.4 MB），本机下载超时两次（900s / 1800s）。
+  处置：把 pip cache 里的 `owlready2-0.51-cp312-cp312-win_amd64.whl` 复制到 `--find-links`
+  目录后第三次装成（前两次已把其余包缓存下来）。
+
+**升级提示**：新增三个依赖（`linkml~=1.12.0` / `jsonschema>=4.0` / `owlready2>=0.51`）——
+`pip install -U openthree` 会多装一批包（linkml 的传递树较大），是本版最大的安装面变化。
+无 CLI / 配置变更；新工作区会多 `ontology/openthree.yaml` 与 `ontology/axioms.ttl` 两个种子文件；
+处境多一行 `本体：openthree@<sha8>`。
