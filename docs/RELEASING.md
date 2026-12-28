@@ -1326,3 +1326,48 @@ C12 那串 JCS 字节本身（验签方 `community/jws.py:79` → `keys.py:175` 
 `pip install -U openthree` 会多装一批包（linkml 的传递树较大），是本版最大的安装面变化。
 无 CLI / 配置变更；新工作区会多 `ontology/openthree.yaml` 与 `ontology/axioms.ttl` 两个种子文件；
 处境多一行 `本体：openthree@<sha8>`。
+
+### 0.16.0 实跑记录（2026-12-28）
+
+本版内容：**A2A 的 AgentCard 声明本体扩展 + `/ontology/` 两条只读路由** —— 按 OACP 0.23.0
+的 ontology/v1 扩展协议（`capabilities.extensions[]`），在卡片里宣告工作区本体文档的
+**绝对 URL**（`linkml` → `/ontology/openthree.yaml`，`owl` → `/ontology/axioms.ttl`）。
+只声明磁盘上真存在的文件：`.openthree/ontology/` 里没有就不写这条扩展（卡片不撒谎，
+不让面板为必然 404 的地址长出一个按钮）；每次 GET 卡片现读磁盘，改本体 / 删本体，
+下一次 registry 探测（`cardHash`）就看得到。取文件走固定表反查（`ONTOLOGY_FILES`），
+路径不进文件系统，表外一律 404。
+
+验收（仓库根实跑）：
+
+- 两处版本号均为 `0.16.0` ✓
+- 全量 pytest → **1001 passed / 0 failed**（207.09s）✓
+- `python -m build` → wheel **454,639 B** / sdist **1,071,508 B**（先清空 `dist/` 与 `openthree.egg-info`）✓
+- `python -m twine check` → **两个 PASSED** ✓
+- sdist **145 文件**：越界路径 0、未跟踪 0；放行形似串 3 处（`docs/RELEASING.md` 与
+  `tests/test_decide.py` 的占位符、`tests/test_decide.py` 的构造样例）✓
+- `twine upload --non-interactive --disable-progress-bar` 一次成功 →
+  <https://pypi.org/project/openthree/0.16.0/> ✓
+- **双向核验**：`release_verify(remote=True)` 通过 —— `/pypi/openthree/0.16.0/json` 两个文件的
+  `size` 与 `digests.sha256` 与本地 `dist/` **全串一致**（wheel `542ea64e…` / sdist `7ac1402e…`）✓
+- **安装版验收**：干净 venv（`.openthree/tmp/pubvenv160`）从 `https://pypi.org/simple/` 装
+  `openthree==0.16.0`，在仓库之外的中性 cwd（`C:\Windows\Temp`）跑 16 项探针全 PASS：
+  `__version__` 为 `0.16.0`、`__file__` 在 site-packages、包内 ontology 5 文件齐、
+  `ONTOLOGY_EXTENSION_URI` 以 `/ontology/v1` 结尾、`ONTOLOGY_FILES` 为 linkml/owl 两条、
+  `build_card(ontology=…)` 产出带 uri 与两个绝对 URL 的扩展、不给 `ontology` 或给空 URL
+  时**不产出**这条扩展、`python -m openthree --version` → `openthree 0.16.0` ✓
+
+**踩坑（下次别重踩）**：
+
+- **`git push` 报 `Permission denied (publickey)`**：SYSTEM 的 `~` 是
+  `C:\Windows\system32\config\systemprofile`，ssh 在那里找不到 `id_ed25519` 与 `known_hosts`
+  （它们在 `C:\Users\95875\.ssh`）。`set "HOME=C:\Users\95875" && set "USERPROFILE=C:\Users\95875"`
+  后推送成功 —— 与 `twine upload` 是同一个根因。
+- **直连 PyPI 装 `owlready2` 又超时**（sdist 27.4 MB，1200s 没下完）：pip cache 里已有
+  `owlready2-0.51-cp312-cp312-win_amd64.whl`（`…\pip\cache\wheels\b1\92\c8\…`），把它复制到
+  `--find-links` 目录后 `pip install --index-url https://pypi.org/simple/ --find-links <dir>
+  openthree==0.16.0` 一次装成（其余依赖全命中缓存）。
+
+**升级提示**：无新增依赖、无 CLI / 配置变更。A2A 侧卡片多一条 `capabilities.extensions`
+（仅当工作区 `.openthree/ontology/` 有文档时），HTTP 侧多两条只读 GET
+（`/ontology/openthree.yaml`、`/ontology/axioms.ttl`）。已在运行的 A2A 进程要重启才会带上
+这条扩展（`openthree/channels/a2a.py` 在启动时 import）。
