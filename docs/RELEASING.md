@@ -1371,3 +1371,40 @@ C12 那串 JCS 字节本身（验签方 `community/jws.py:79` → `keys.py:175` 
 （仅当工作区 `.openthree/ontology/` 有文档时），HTTP 侧多两条只读 GET
 （`/ontology/openthree.yaml`、`/ontology/axioms.ttl`）。已在运行的 A2A 进程要重启才会带上
 这条扩展（`openthree/channels/a2a.py` 在启动时 import）。
+
+### 0.17.0 实跑记录（2026-12-29）
+
+本版内容：**本体的 ABox（实例层）落盘并对外提供** —— `.openthree/ontology/instances.jsonld`
+由工作区自己的派生器（`.openthree/functions/ontology_instances.py`）从磁盘真源生成
+（JSON-LD `@graph`，每个节点带 `@id` / `@type`），内核侧把 `instances` 加进
+`ONTOLOGY_FILES` 固定表与 AgentCard 的 ontology 扩展 `params`。与另两份同一条
+「卡片不撒谎」判据：文件不存在就不宣告那一条；路径仍不进文件系统，表外一律 404。
+
+**范围诚实**：OACP 0.23.0 的面板只解析 `linkml` / `owl`（`card.py:300`
+`ONTOLOGY_FORMATS = ("linkml", "owl")`），`params.instances` 会被静默忽略 ——
+本版只保证实例文档**可取、卡片宣告正确**；面板显示实例要 OACP 侧扩展。
+
+验收（仓库根实跑）：
+
+- 两处版本号均为 `0.17.0` ✓
+- 全量 pytest → **1003 passed / 0 failed**（207s）✓
+- `python -m build` → wheel **455,012 B** / sdist **1,073,777 B** ✓
+- `python -m twine check` → **两个 PASSED** ✓
+- sdist **145 个文件**：越界路径 0、未跟踪 0；放行形似串 3 处（与 0.16.0 同一批占位符）✓
+- `twine upload --non-interactive --disable-progress-bar` 一次成功 →
+  <https://pypi.org/project/openthree/0.17.0/> ✓
+- **双向核验**：`release_verify(remote=True)` 通过 —— wheel `8b84ba6b…` / sdist `faaa31e5…`
+  的 size 与 sha256 与本地 `dist/` 全串一致 ✓
+- **重启后实测**（`.openthree/tmp/restart_probe.txt`）：新进程卡片 `version` 为 `0.17.0`、
+  `params` 三条 URL 齐（linkml / owl / instances）、`/ontology/instances.jsonld`
+  **200,780 B**、9 个 `@type` 合计 **158** 条 ✓
+
+**踩坑（下次别重踩）**：
+
+- **改内核不会影响正在运行的进程**：`openthree/channels/a2a.py` 在进程启动时 import，
+  `reload_functions` 只重载 `.openthree/functions/`。卡片要多出 `instances` 必须重启 A2A
+  宿主 —— 本版用「延迟自杀 + 宿主拉起」排了一次重启，由探针证实。
+
+**升级提示**：无新增依赖、无 CLI / 配置变更。卡片扩展 `params` 多一条 `instances`
+（仅当工作区 `.openthree/ontology/instances.jsonld` 存在时），HTTP 侧多一条只读 GET
+`/ontology/instances.jsonld`。已在运行的 A2A 进程要重启才会带上这条。
