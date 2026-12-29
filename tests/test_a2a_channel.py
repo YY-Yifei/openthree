@@ -263,6 +263,44 @@ def test_serves_declared_ontology_documents_over_http(tmp_path):
         thread.join(5)
 
 
+def test_card_declares_instances_param_when_instances_document_exists(tmp_path):
+    """ABox 与 TBox 走同一张表：instances.jsonld 在磁盘上才宣告，URL 与另外两份同构。"""
+    ws_dir = tmp_path / ".openthree"
+    (ws_dir / "ontology").mkdir(parents=True)
+    (ws_dir / "ontology" / "openthree.yaml").write_text("id: x\n", encoding="utf-8")
+    (ws_dir / "ontology" / "instances.jsonld").write_text(
+        '{"@graph": []}\n', encoding="utf-8")
+    ch = _channel(tmp_path)
+    ch._load_options()
+    ch.card_url = "http://127.0.0.1:9000/a2a"
+    params = ch.card()["capabilities"]["extensions"][0]["params"]
+    assert params == {
+        "linkml": "http://127.0.0.1:9000/ontology/openthree.yaml",
+        "instances": "http://127.0.0.1:9000/ontology/instances.jsonld",
+    }
+
+
+def test_serves_instances_jsonld_over_http(tmp_path):
+    """实例文档（ABox）与形状 / 公理同一张固定表：GET 到原文，表外仍 404。"""
+    ws_dir = tmp_path / ".openthree"
+    (ws_dir / "ontology").mkdir(parents=True)
+    doc = '{"@context": {"@vocab": "https://example.test/"}, "@graph": []}\n'
+    (ws_dir / "ontology" / "instances.jsonld").write_text(doc, encoding="utf-8")
+    ch = _channel(tmp_path)
+    thread = _start(ch)
+    try:
+        base = f"http://127.0.0.1:{ch.port}"
+        status, body = _http(base + "/ontology/instances.jsonld")
+        assert (status, body.replace("\r\n", "\n")) == (200, doc)
+        assert _http(base + "/ontology/instances.json")[0] == 404
+        card = json.loads(_http(base + CARD_PATH)[1])
+        params = card["capabilities"]["extensions"][0]["params"]
+        assert params["instances"] == base + "/ontology/instances.jsonld"
+    finally:
+        ch.stop()
+        thread.join(5)
+
+
 def test_inbound_label_says_a2a():
     msg = InboundMessage(text="x", channel="a2a", channel_type="a2a", user_name="外部智能体")
     assert "A2A" in msg.label()

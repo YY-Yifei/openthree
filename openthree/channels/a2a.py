@@ -89,21 +89,25 @@ RPC_PATH = "/a2a"
 PROTOCOL_VERSION = "0.3.0"
 USER_AGENT = f"openthree-a2a/{__version__}"
 
-# --- 本体（ontology）：卡片宣告 + 两个只读文档 ------------------------------
+# --- 本体（ontology）：卡片宣告 + 只读文档 ------------------------------------
 # OACP 的「本体 / Ontology」按钮看的是**卡片里的一个扩展**：`capabilities.extensions[]`
-# 里一条 `{uri, params:{linkml?, owl?}}`，params 是两个可被抓取的 URL。面板按同一套
+# 里一条 `{uri, params:{linkml?, owl?, instances?}}`，params 是可被抓取的 URL。面板按同一套
 # guarded fetcher 抓它们、解析成统一模型（classes / slots / enums）显示。
 # URI 是 OACP 定的协议常量（卡片与面板必须一致），所以写死在这里而不是配置项。
 ONTOLOGY_EXTENSION_URI = (
     "https://github.com/YY-Yifei/open-agent-control-panel/extensions/ontology/v1")
-# 文档路径前缀。GET 只认下面固定表里的那两个文件名 —— **路径不进文件系统**
+# 文档路径前缀。GET 只认下面固定表里的那些文件名 —— **路径不进文件系统**
 # （否则 `/ontology/../config.yaml` 就是一次任意读）。
 ONTOLOGY_PATH = "/ontology"
 # 格式 → (工作区 `.openthree/ontology/` 里的文件名, Content-Type)。key 就是 OACP
-# 扩展 params 里用的那两个词（`linkml` / `owl`），所以卡片与端点共用这一张表。
+# 扩展 params 里用的那几个词（`linkml` / `owl` / `instances`），所以卡片与端点共用
+# 这一张表。`instances` 是 ABox（真实实例，JSON-LD @graph）—— TBox 两份之外的那一半：
+# 由工作区自己的派生器从磁盘真源生成（`.openthree/functions/ontology_instances.py`），
+# 文件不存在就不宣告（与另外两份同一条「卡片不撒谎」）。
 ONTOLOGY_FILES = {
     "linkml": ("openthree.yaml", "application/yaml; charset=utf-8"),
     "owl": ("axioms.ttl", "text/turtle; charset=utf-8"),
+    "instances": ("instances.jsonld", "application/ld+json; charset=utf-8"),
 }
 # 卡片 description 的兜底。写了格言（`set_identity(name, motto=…)`）就用格言 ——
 # 那是智能体对自己的定义；没写就说内核能干什么。两种都不是空话，卡片上永远
@@ -584,10 +588,11 @@ def build_card(*, name: str, url: str, version: str = __version__,
     在任务终态时 POST 整个 Task 过去。不置它却收配置，等于宣告了一个对方看不见的
     能力 —— 而 A2A 里客户端就是照这张卡片决定要不要给地址的。
 
-    `ontology` 是 `{格式: URL}`（`linkml` / `owl`），写进 `capabilities.extensions[]`
-    里那一条 OACP 的 ontology 扩展（见 `ONTOLOGY_EXTENSION_URI` 处的注释）。空 = 不
-    写这条扩展 —— **卡片不撒谎**：声明了面板就会去抓那两个 URL，抓不到就是一行错误
-    而不是一个按钮。所以「有没有本体文档」由调用方按磁盘实况决定。
+    `ontology` 是 `{格式: URL}`（`linkml` / `owl` / `instances`），写进
+    `capabilities.extensions[]` 里那一条 OACP 的 ontology 扩展（见
+    `ONTOLOGY_EXTENSION_URI` 处的注释）。空 = 不写这条扩展 —— **卡片不撒谎**：声明了
+    面板就会去抓那些 URL，抓不到就是一行错误而不是一个按钮。所以「有没有本体文档」由
+    调用方按磁盘实况决定。
 
     `protocolVersion` 钉在 `0.3.0`：它决定对方用哪套方法名与 message 形状，
     而我们一律回 0.3 形状。`skills` 只有一条，也是故意的：卡片暴露的是**对外的
@@ -616,7 +621,8 @@ def build_card(*, name: str, url: str, version: str = __version__,
         capabilities["extensions"] = [
             {
                 "uri": ONTOLOGY_EXTENSION_URI,
-                "description": "本体：LinkML YAML（形状）与 OWL Turtle（公理）",
+                "description": "本体：LinkML YAML（形状）与 OWL Turtle（公理），"
+                               "instances 为 JSON-LD 实例（ABox）",
                 "params": params,
             },
         ]
@@ -1012,10 +1018,9 @@ class _Handler(BaseHTTPRequestHandler):
     def _send_ontology(self, path: str) -> None:
         """`GET /ontology/<文件名>` —— 本体文档原文。
 
-        只认 `ONTOLOGY_FILES` 里那两个文件名，**路径不进文件系统**：按固定表把
-        文件名反查成工作区本体目录下的那一个文件，所以 `/ontology/../config.yaml`
-        只会落到 404。读不到也是 404（卡片在那种情况下已经不声明它了 —— 声明与
-        提供看同一张表）。
+        只认 `ONTOLOGY_FILES` 表里的文件名，**路径不进文件系统**：按固定表把文件名
+        反查成工作区本体目录下的那一个文件，所以 `/ontology/../config.yaml` 只会落到
+        404。读不到也是 404（卡片在那种情况下已经不声明它了 —— 声明与提供看同一张表）。
         """
         name = path[len(ONTOLOGY_PATH) + 1:]
         entry = next((pair for pair in ONTOLOGY_FILES.values() if pair[0] == name), None)

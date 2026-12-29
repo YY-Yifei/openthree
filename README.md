@@ -962,26 +962,32 @@ push-notification 流程，不是我们发明的约定。
 
 #### 本体：面板上能直接看你的形状
 
-`.openthree/ontology/` 里的两份文档（`openthree.yaml` 形状 / `axioms.ttl` 公理）可以
-被 OACP 面板直接看见。走的是**卡片里的一个扩展**，不是我们发明的接口：
+`.openthree/ontology/` 里的文档可以被 OACP 面板直接看见：`openthree.yaml` 形状
+（LinkML）、`axioms.ttl` 公理（OWL Turtle），以及可选的 `instances.jsonld` —— **ABox**，
+从磁盘真源派生的真实实例（JSON-LD `@graph`，每个节点带 `@id` / `@type`；工作区
+`.openthree/functions/ontology_instances.py` 生成，重跑即刷新）。走的是**卡片里的一个扩展**，
+不是我们发明的接口：
 
 ```json
 "capabilities": {"extensions": [{
   "uri": "https://github.com/YY-Yifei/open-agent-control-panel/extensions/ontology/v1",
-  "params": {"linkml": "http://127.0.0.1:9000/ontology/openthree.yaml",
-             "owl":    "http://127.0.0.1:9000/ontology/axioms.ttl"}}]}
+  "params": {"linkml":    "http://127.0.0.1:9000/ontology/openthree.yaml",
+             "owl":       "http://127.0.0.1:9000/ontology/axioms.ttl",
+             "instances": "http://127.0.0.1:9000/ontology/instances.jsonld"}}]}
 ```
 
-- 两个地址由 A2A 服务端自己提供（`GET /ontology/openthree.yaml` /
-  `/ontology/axioms.ttl`）：**路径不进文件系统** —— 按固定表把文件名反查成工作区
-  `.openthree/ontology/` 下的那一个文件，其余一律 404。
+- 这些地址由 A2A 服务端自己提供（`GET /ontology/openthree.yaml` /
+  `/ontology/axioms.ttl` / `/ontology/instances.jsonld`）：**路径不进文件系统** ——
+  按固定表（`ONTOLOGY_FILES`）把文件名反查成工作区 `.openthree/ontology/` 下的那一个
+  文件，其余一律 404。
 - 地址是**绝对**的（`卡片 url` 去掉 `/a2a` 之后拼上路径）：registry 存的是卡片端点
   （`…/.well-known/agent-card.json`），相对地址会被 `urljoin` 拼到 `…/.well-known/`
   底下，那是不存在的路径。
-- **卡片不撒谎**：文件不存在就不写这条扩展（只有 YAML 就只宣告 `linkml`）。每次抓
+- **卡片不撒谎**：文件不存在就不宣告那一条（只有 YAML 就只宣告 `linkml`）。每次抓
   卡片都现读磁盘 —— 改本体、删本体，下一次探测（registry 的 `cardHash`）就看得到。
 - 面板按需抓、按格式解析（LinkML YAML 与 OWL Turtle 归一到同一个 classes / slots /
-  enums 模型）并缓存；解析不了也是一行带原因的来源，不是白页。
+  enums 模型；`instances` 是原样的 JSON-LD 文档）并缓存；解析不了也是一行带原因的
+  来源，不是白页。
 
 
 ### 配置长什么样
